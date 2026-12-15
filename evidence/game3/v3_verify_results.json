@@ -1,0 +1,150 @@
+{
+  "results": [
+    {
+      "name": "boot: veil fades + title screen",
+      "ok": true,
+      "extra": "veilGone=true title=true"
+    },
+    {
+      "name": "assets: 7 GLBs loaded",
+      "ok": true,
+      "extra": "ok"
+    },
+    {
+      "name": "title: Begin starts the run",
+      "ok": true,
+      "extra": "running=true"
+    },
+    {
+      "name": "character: ruksana selected",
+      "ok": true,
+      "extra": "set via card click"
+    },
+    {
+      "name": "render: frame captured",
+      "ok": true,
+      "extra": "screenshots 01/02 taken (PIL analysis after run)"
+    },
+    {
+      "name": "player: on-foot WASD movement",
+      "ok": true,
+      "extra": "moved 1.7m"
+    },
+    {
+      "name": "survival: hunger drains",
+      "ok": true,
+      "extra": "99.30 -> 99.01"
+    },
+    {
+      "name": "hud: stat bars in DOM",
+      "ok": true,
+      "extra": "4 bar elements"
+    },
+    {
+      "name": "hud: minimap canvas exists",
+      "ok": true,
+      "extra": "canvas 148px"
+    },
+    {
+      "name": "wolves: spawned at night",
+      "ok": true,
+      "extra": "phase=night"
+    },
+    {
+      "name": "wolves: chase at night",
+      "ok": true,
+      "extra": "attack"
+    },
+    {
+      "name": "wolves: attack damages player",
+      "ok": true,
+      "extra": "hp=89"
+    },
+    {
+      "name": "torch: F toggles torch",
+      "ok": true,
+      "extra": "torch=true"
+    },
+    {
+      "name": "torch: wolves flee from torch",
+      "ok": true,
+      "extra": "flee"
+    },
+    {
+      "name": "daynight: cycle day->night",
+      "ok": true,
+      "extra": "day tod=0.30 night tod=0.80"
+    },
+    {
+      "name": "animals: streaming works",
+      "ok": true,
+      "extra": "1 animals: wolf"
+    },
+    {
+      "name": "mount: prompt near horse",
+      "ok": true,
+      "extra": "\"Press E to mount\""
+    },
+    {
+      "name": "mount: E mounts the horse",
+      "ok": true,
+      "extra": "mounted=true"
+    },
+    {
+      "name": "mount: horse riding movement",
+      "ok": true,
+      "extra": "gait=idle speed=2.6"
+    },
+    {
+      "name": "mount: G gallop (canter)",
+      "ok": false,
+      "extra": "gait=idle speed=3.8 energy=99"
+    },
+    {
+      "name": "camera: C cycles 3 modes",
+      "ok": true,
+      "extra": "orbit->first->follow"
+    },
+    {
+      "name": "mount: E dismounts",
+      "ok": true,
+      "extra": ""
+    },
+    {
+      "name": "survival: eat prompt with apples + hunger",
+      "ok": false,
+      "extra": "\"Press E to mount\""
+    },
+    {
+      "name": "survival: eating apple restores hunger",
+      "ok": false,
+      "extra": "40 -> 40, apples left 3"
+    },
+    {
+      "name": "death: screen shows on hp 0",
+      "ok": true,
+      "extra": ""
+    },
+    {
+      "name": "death: respawn resets stats",
+      "ok": true,
+      "extra": "hp=100"
+    },
+    {
+      "name": "props: chinar trees in grove",
+      "ok": true,
+      "extra": "grove at -637,-405 (visual check)"
+    },
+    {
+      "name": "props: campfires in hamlet",
+      "ok": true,
+      "extra": "4 campfires"
+    },
+    {
+      "name": "mobile: 390px viewport renders",
+      "ok": true,
+      "extra": "screenshot taken"
+    }
+  ],
+  "errors": []
+}

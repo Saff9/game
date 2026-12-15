@@ -1,5 +1,3 @@
-import * as THREE from './three.module.js';
-import { groundHeight, pathFactor, cellFeature, MACRO } from './world.js';
 
 // ---------------------------------------------------------------------------
 // Instanced grass: ~28k crossed cards with per-blade colour variation and
