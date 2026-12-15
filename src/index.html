@@ -1,0 +1,263 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>Equus · Ride</title>
+<meta name="theme-color" content="#8fae94" />
+<style>
+  :root {
+    --ink: #f4efe6;
+    --panel: rgba(24, 28, 22, 0.66);
+    --panel-strong: rgba(20, 24, 18, 0.88);
+    --line: rgba(244, 239, 230, 0.16);
+    --accent: #ffd98a;
+    --good: #9fd8a0;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+  html, body { height: 100%; overflow: hidden; }
+  body {
+    font-family: "DM Sans", system-ui, -apple-system, sans-serif;
+    background: #8fae94;
+    color: var(--ink);
+    user-select: none;
+    touch-action: none;
+  }
+  canvas#gl { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+
+  /* ---------- loading veil ---------- */
+  #veil {
+    position: fixed; inset: 0; z-index: 60;
+    background: radial-gradient(120% 90% at 50% 20%, #a8c4ae 0%, #57705e 55%, #2e3a30 100%);
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: 18px; transition: opacity 0.7s ease; text-align: center; padding: 24px;
+  }
+  #veil.gone { opacity: 0; pointer-events: none; }
+  #veil h1 {
+    font-family: "Cormorant Garamond", Georgia, serif;
+    font-size: clamp(2.6rem, 9vw, 5rem); font-weight: 600; letter-spacing: 0.04em;
+  }
+  #veil .sub { font-size: clamp(0.95rem, 2.6vw, 1.15rem); opacity: 0.85; }
+  #veil .bar {
+    width: min(320px, 70vw); height: 3px; border-radius: 2px;
+    background: rgba(255,255,255,0.18); overflow: hidden;
+  }
+  #veil .bar i { display: block; height: 100%; width: 0%; background: var(--accent); transition: width 0.3s; }
+
+  /* ---------- title ---------- */
+  #title {
+    position: fixed; inset: 0; z-index: 50; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; gap: 14px; text-align: center;
+    background: linear-gradient(180deg, rgba(20,26,18,0.25) 0%, rgba(20,26,18,0.0) 34%, rgba(20,26,18,0.0) 62%, rgba(20,26,18,0.5) 100%);
+    transition: opacity 0.6s ease; padding: 20px;
+  }
+  #title.gone, #finish.gone { opacity: 0; pointer-events: none; }
+  #title h1 {
+    font-family: "Cormorant Garamond", Georgia, serif;
+    font-size: clamp(3rem, 11vw, 6rem); font-weight: 600; letter-spacing: 0.05em;
+    text-shadow: 0 2px 26px rgba(0,0,0,0.45);
+  }
+  #title p { font-size: clamp(1rem, 2.8vw, 1.2rem); opacity: 0.92; max-width: 560px; }
+  #title .keys {
+    display: flex; flex-wrap: wrap; gap: 8px 14px; justify-content: center;
+    font-size: 0.9rem; opacity: 0.85; margin-top: 6px;
+  }
+  #title .keys span { white-space: nowrap; }
+  kbd {
+    display: inline-block; min-width: 1.7em; text-align: center;
+    border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 6px;
+    padding: 1px 7px; font: inherit; background: rgba(0,0,0,0.32); margin-right: 4px;
+  }
+  button.primary {
+    font: 600 clamp(1.05rem, 3vw, 1.25rem)/1 "DM Sans", sans-serif;
+    color: #241d10; background: linear-gradient(180deg, #ffe3a6, #e9b95f);
+    border: 0; border-radius: 999px; padding: 15px 44px; cursor: pointer;
+    box-shadow: 0 6px 24px rgba(0,0,0,0.35), inset 0 1px 0 rgba(255,255,255,0.55);
+    margin-top: 10px;
+  }
+  button.primary:active { transform: translateY(1px) scale(0.99); }
+
+  /* ---------- HUD ---------- */
+  #hud {
+    position: fixed; top: max(10px, env(safe-area-inset-top)); left: 12px; right: 12px;
+    z-index: 30; display: flex; justify-content: space-between; align-items: flex-start;
+    gap: 10px; pointer-events: none;
+  }
+  #hud .cluster {
+    display: flex; gap: 8px; align-items: center;
+    background: var(--panel); border: 1px solid var(--line); border-radius: 14px;
+    padding: 8px 14px; backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+    font-size: 0.95rem; font-weight: 500;
+  }
+  #hud .cluster b { font-weight: 600; color: var(--accent); }
+  #hud .cluster .sep { width: 1px; height: 16px; background: var(--line); }
+  #hud button { pointer-events: auto; }
+  .iconbtn {
+    width: 40px; height: 40px; border-radius: 12px; border: 1px solid var(--line);
+    background: var(--panel); color: var(--ink); cursor: pointer;
+    display: grid; place-items: center; backdrop-filter: blur(8px);
+  }
+  .iconbtn svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; }
+  .iconbtn[aria-pressed="true"] { color: var(--accent); border-color: rgba(255,217,138,0.5); }
+
+  /* ---------- minimap ---------- */
+  #minimap {
+    position: fixed; right: 12px; top: calc(max(10px, env(safe-area-inset-top)) + 52px);
+    width: clamp(120px, 24vw, 168px); aspect-ratio: 1; border-radius: 14px;
+    border: 1px solid var(--line); z-index: 30; opacity: 0.92;
+  }
+
+  /* ---------- toast ---------- */
+  #toast {
+    position: fixed; left: 50%; bottom: 132px; transform: translateX(-50%);
+    background: var(--panel-strong); border: 1px solid var(--line); border-radius: 999px;
+    padding: 9px 18px; font-size: 0.95rem; z-index: 40; transition: opacity 0.3s;
+  }
+  #toast[hidden] { display: none; }
+
+  /* ---------- gait indicator ---------- */
+  #gaitbar {
+    position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%);
+    display: flex; gap: 6px; z-index: 30;
+  }
+  #gaitbar .g {
+    width: 54px; height: 6px; border-radius: 4px; background: rgba(255,255,255,0.22);
+    transition: background 0.25s, box-shadow 0.25s;
+  }
+  #gaitbar .g.on { background: var(--accent); box-shadow: 0 0 10px rgba(255,217,138,0.7); }
+
+  /* ---------- touch controls ---------- */
+  #touch { position: fixed; inset: 0; z-index: 35; pointer-events: none; display: none; }
+  body.touch #touch { display: block; }
+  #stick {
+    position: absolute; left: max(18px, env(safe-area-inset-left)); bottom: 26px;
+    width: 118px; height: 118px; border-radius: 50%;
+    background: rgba(20,24,18,0.35); border: 1px solid var(--line);
+    pointer-events: auto; touch-action: none;
+  }
+  #knob {
+    position: absolute; left: 50%; top: 50%; transform: translate(-50%,-50%);
+    width: 52px; height: 52px; border-radius: 50%;
+    background: rgba(244,239,230,0.85); box-shadow: 0 2px 10px rgba(0,0,0,0.4);
+  }
+  .tbtn {
+    position: absolute; right: max(18px, env(safe-area-inset-right));
+    width: 74px; height: 74px; border-radius: 50%; pointer-events: auto;
+    border: 1px solid var(--line); background: var(--panel); color: var(--ink);
+    font: 600 0.85rem "DM Sans", sans-serif; display: grid; place-items: center;
+  }
+  #jumpbtn { bottom: 118px; }
+  #whinnybtn { bottom: 30px; width: 60px; height: 60px; font-size: 1.3rem; }
+
+  /* ---------- finish ---------- */
+  #finish {
+    position: fixed; inset: 0; z-index: 55; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; gap: 10px; text-align: center;
+    background: rgba(16,20,14,0.55); backdrop-filter: blur(6px); padding: 20px;
+    transition: opacity 0.5s;
+  }
+  #finish h2 {
+    font-family: "Cormorant Garamond", Georgia, serif;
+    font-size: clamp(2.2rem, 8vw, 4rem); font-weight: 600;
+  }
+  #finish .big { font-size: clamp(2rem, 9vw, 3.4rem); font-weight: 600; color: var(--accent); }
+  #finish .row { opacity: 0.9; }
+
+  @media (max-width: 640px) {
+    #hud .cluster { font-size: 0.85rem; padding: 6px 10px; }
+    #gaitbar { bottom: 158px; }
+    #toast { bottom: 240px; }
+  }
+
+  /* ---------- coat picker ---------- */
+  #coats {
+    display: flex; gap: 10px; margin-top: 14px; align-items: center;
+  }
+  #coats .lbl { font-size: 0.9rem; opacity: 0.8; margin-right: 2px; }
+  #coats button {
+    width: 34px; height: 34px; border-radius: 50%; cursor: pointer;
+    border: 2px solid rgba(255,255,255,0.25);
+    outline: 2px solid transparent; outline-offset: 2px;
+    transition: outline-color 0.15s, transform 0.15s;
+  }
+  #coats button.on { outline-color: var(--accent); transform: scale(1.12); }
+  #coats button span {
+    position: absolute; width: 1px; height: 1px; overflow: hidden;
+    clip: rect(0 0 0 0); white-space: nowrap;
+  }
+</style>
+</head>
+<body>
+  <canvas id="gl"></canvas>
+
+  <div id="veil">
+    <h1>Equus</h1>
+    <div class="sub">Preparing the valley…</div>
+    <div class="bar"><i id="bar"></i></div>
+  </div>
+
+  <div id="title" class="gone" style="display:none">
+    <h1>Equus · Ride</h1>
+    <p>Gather the <b>20 apples</b> across an endless valley as fast as you can. Hamlets, groves and ponds repeat forever — pick a coat and ride.</p>
+    <div id="coats" aria-label="Horse coat">
+      <span class="lbl">Coat</span>
+      <button class="on" style="background:#7a4a21" title="Bay (1)"><span>Bay</span></button>
+      <button style="background:#26221f" title="Black (2)"><span>Black</span></button>
+      <button style="background:#8f3d16" title="Chestnut (3)"><span>Chestnut</span></button>
+      <button style="background:#b8b6b1" title="Grey (4)"><span>Grey</span></button>
+    </div>
+    <div class="keys">
+      <span><kbd>W</kbd><kbd>S</kbd> speed</span>
+      <span><kbd>A</kbd><kbd>D</kbd> steer</span>
+      <span><kbd>Space</kbd> jump</span>
+      <span><kbd>H</kbd> whinny</span>
+      <span><kbd>C</kbd> camera</span>
+      <span><kbd>M</kbd> sound</span>
+      <span><kbd>R</kbd> reset</span>
+    </div>
+    <button class="primary" id="start">Begin the ride</button>
+  </div>
+
+  <div id="hud" hidden>
+    <div class="cluster">
+      <span id="hud-gait">Stand</span>
+      <span class="sep"></span>
+      <span>🍎 <b id="hud-apples">0 / 20</b></span>
+      <span class="sep"></span>
+      <span>⏱ <b id="hud-time">0.0s</b></span>
+      <span class="sep"></span>
+      <span>★ <b id="hud-best">—</b></span>
+    </div>
+    <div style="display:flex; gap:8px;">
+      <button class="iconbtn" id="hud-mute" aria-label="Mute" aria-pressed="false">
+        <svg viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9H4z"/><path d="M16.5 8.5a5 5 0 0 1 0 7"/></svg>
+      </button>
+    </div>
+  </div>
+
+  <canvas id="minimap" width="200" height="200"></canvas>
+
+  <div id="toast" hidden></div>
+
+  <div id="gaitbar" hidden>
+    <div class="g" data-g="walk"></div>
+    <div class="g" data-g="trot"></div>
+    <div class="g" data-g="canter"></div>
+  </div>
+
+  <div id="touch">
+    <div id="stick"><div id="knob"></div></div>
+    <button class="tbtn" id="jumpbtn">JUMP</button>
+    <button class="tbtn" id="whinnybtn">🐎</button>
+  </div>
+
+  <div id="finish" class="gone">
+    <h2>All apples gathered!</h2>
+    <div class="big" id="finish-time">0.0s</div>
+    <div class="row">best <b id="finish-best">—</b></div>
+    <button class="primary" id="again">Ride again</button>
+  </div>
+
+<script src="game-bundle.js"></script>
+</body>
+</html>
