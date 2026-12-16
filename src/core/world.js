@@ -260,18 +260,28 @@ World.createTerrain = function (T, getSkyState) {
       rebuild(mesh);
     }
   }
+  // v4.1: textures decode async; initial uniforms may be undefined.
+  // bindTextures() re-points the sampler uniforms at the decoded textures.
+  function bindTextures(T) {
+    if (T.grass) mat.uniforms.grass.value = T.grass;
+    if (T.grassN) mat.uniforms.grassN.value = T.grassN;
+    if (T.dirt) mat.uniforms.dirt.value = T.dirt;
+    if (T.dirtN) mat.uniforms.dirtN.value = T.dirtN;
+  }
+  bindTextures(T);
+
   update(World.LAYOUT.spawn.x, World.LAYOUT.spawn.z);
-  return { group, update, material: mat };
+  return { group, update, material: mat, bindTextures };
 };
 
 // ---------------------------------------------------------------- fog helper
 World.fogFor = function (timeOfDay) {
-  // day: 92..138; dusk/dawn: pull in; night: 40..80
+  // v4.1: clearer bright days: 105..165; dusk/dawn: pull in; night: 46..86
   const day = 0.5 - 0.5 * Math.cos(timeOfDay * Math.PI * 2);   // 1 at noon
   const night = 1 - day;
   return {
-    near: 92 - 52 * night,
-    far: 138 - 58 * night,
+    near: 105 - 59 * night,
+    far: 165 - 79 * night,
   };
 };
 

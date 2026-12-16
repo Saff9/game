@@ -1,5 +1,22 @@
 # Valleybound
 
+## Valleybound v4.1 — brightness & clarity fixes
+
+- **Black-ground bug fixed**: the 13 world textures decode async after
+  `createGame`, so the terrain/grass samplers captured `undefined` and the
+  entire ground rendered pure black since v3. Uniforms are now late-bound
+  via `assets.ready` (`bindTextures`).
+- **Dark-sky fix**: pano sky texture stays a raw passthrough (the sky
+  ShaderMaterial has no output color-space chunk — tagging it sRGB decoded
+  it to linear without re-encoding = dark).
+- **Blur fixed**: renderer now calls `setPixelRatio(min(dpr,2))` +
+  `setSize(innerWidth, innerHeight)` with a resize listener (the drawing
+  buffer was a CSS-stretched 300x150 default).
+- **Real scene lights**: HemisphereLight + DirectionalLight synced to the
+  sky state every frame (rig/props/GLBs were near-black without them).
+- **Clearer days**: day fog 105..165, bluer fog palette, brightened pano
+  with a soft horizon haze band.
+
 ## Valleybound v4 — GTA-style character motion & real physics
 
 - **Kinematic character controller** (`src/physics/`): capsule body, gravity

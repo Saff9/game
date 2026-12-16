@@ -179,5 +179,10 @@ export function createGrass(T, scene) {
   refill(Math.round(LAYOUT.spawn.x / CELL), Math.round(LAYOUT.spawn.z / CELL));
   lastCell = [Math.round(LAYOUT.spawn.x / CELL), Math.round(LAYOUT.spawn.z / CELL)];
 
-  return { mesh, update };
+  // v4.1: textures decode async — re-point the sampler once they exist.
+  function bindTextures(T) {
+    if (T.grass) mat.uniforms.map.value = T.grass;
+  }
+  bindTextures(T);
+  return { mesh, update, bindTextures };
 }

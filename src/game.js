@@ -46,9 +46,11 @@ function createGame(opts) {
 
   const panoTexture = new THREE.Texture(panoImg);
   panoTexture.wrapS = THREE.RepeatWrapping;
-  panoTexture.colorSpace = THREE.SRGBColorSpace;   // v4: was missing — the
-  panoTexture.needsUpdate = true;                  // sRGB photo decoded as
-  const sky = createSky(panoTexture);              // linear = dark sky bug
+  // v4.1: pano stays a RAW passthrough — the sky ShaderMaterial does not
+  // include three's output color-space chunk, so tagging the texture sRGB
+  // would decode it to linear and never re-encode = a dark sky.
+  panoTexture.needsUpdate = true;
+  const sky = createSky(panoTexture);
   scene.add(sky.mesh);
 
   const clock = createClock(bus);
@@ -70,8 +72,15 @@ function createGame(opts) {
     : null;
   if (projectiles) scene.add(projectiles.group);
 
+  // v4.1: the 13 world textures decode async AFTER createGame returns, so
+  // uniforms captured `T.grass` as undefined and the whole ground rendered
+  // black. Bind the uniforms late — the moment assets.ready resolves.
   const terrain = World.createTerrain(assets.tex, () => sky.state);
   scene.add(terrain.group);
+  assets.ready.then(() => {
+    terrain.bindTextures && terrain.bindTextures(assets.tex);
+    grass.bindTextures && grass.bindTextures(assets.tex);
+  });
 
   const props = createProps(assets, bus, audio);
   scene.add(props.group);

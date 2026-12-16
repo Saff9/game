@@ -91,6 +91,11 @@ function createSky(panoTexture) {
       float u = atan(d.x, -d.z) / 6.2831853 + 0.5 + 0.759;
       float v = acos(clamp(d.y, -1.0, 1.0)) / 3.14159265;
       vec3 day = texture2D(pano, vec2(fract(u), v)).rgb;
+      // v2.1: brighten + cool the day photo a touch and lay a soft blue
+      // haze over the horizon band so midday reads GTA-blue, not murky.
+      day *= vec3(1.12, 1.11, 1.06);
+      float haze = (1.0 - smoothstep(0.02, 0.38, d.y)) * 0.38;
+      day = mix(day, vec3(0.58, 0.68, 0.84), haze * uDayMix);
 
       // sun disc + glow on the pano during daytime (uDayMix fades it at
       // night, so the glow never leaks into the night sky)
@@ -185,7 +190,7 @@ function createSky(panoTexture) {
 
   // Keyframe palette (v2: brighter day; night kept dark on purpose).
   const COL = {
-    fogDay: new THREE.Color(0.46, 0.46, 0.44),
+    fogDay: new THREE.Color(0.58, 0.64, 0.74),
     fogWarm: new THREE.Color(0.58, 0.40, 0.31),   // x1.06 vs v3 warm fog
     fogNight: new THREE.Color(0.05, 0.06, 0.10),
     ambDay: new THREE.Color(1.55, 1.58, 1.65),
