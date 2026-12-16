@@ -33,9 +33,9 @@ function createWildlife(assets, bus, audio, vfx) {
   const R_FLEE_WOLF = 16;
   const R_APPROACH = 22;                 // still player w/ apple -> approach
   const FLEE_SPEED = 7.2;
-  const WANDER_SPEED = 1.1;
+  const WANDER_SPEED = 0.7;             // v6: gentle amble, not marching
   const TURN_RATE = 1.9;                 // rad/s
-  const GRAZE_MIN = 4, GRAZE_MAX = 10;   // seconds per graze
+  const GRAZE_MIN = 18, GRAZE_MAX = 40;  // v6: herds graze long (calm)
   const TAU = Math.PI * 2;
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
@@ -237,9 +237,11 @@ function createWildlife(assets, bus, audio, vfx) {
       h.timer -= dt;
       if (h.state === 'graze') {
         h.speed = 0;
+        // v6: subtle head-turn drift while grazing (no walking)
+        h.heading += Math.sin(t * 0.3 + h.bobPhase) * 0.04 * dt;
         if (h.timer <= 0) {
           h.state = 'wander';
-          h.timer = 4 + Math.random() * 6;
+          h.timer = 2.5 + Math.random() * 3;   // v6: brief strolls only
           h.desiredHeading = Math.random() * TAU;
         }
       } else if (h.state === 'wander') {
@@ -285,7 +287,10 @@ function createWildlife(assets, bus, audio, vfx) {
       h.root.rotation.y = h.heading;
       if (h.animator) {
         try {
-          h.animator.setSpeed(h.animSpeed);
+          // v6: stride-matched playback for wild horses too
+          if (typeof h.animator.setGroundSpeed === 'function') {
+            h.animator.setGroundSpeed(h.animSpeed);
+          } else h.animator.setSpeed(h.animSpeed);
           h.animator.update(dt);
         } catch (e) { /* keep last pose */ }
       } else if (h.mesh && h.mesh.material) {

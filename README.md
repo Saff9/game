@@ -1,5 +1,51 @@
 # Valleybound
 
+## Valleybound v6.0 — The Living Valley: riding polished, customization, new wildlife, villagers
+
+- **Riding fixed for real (measured, not guessed)**:
+  - *Mount pose*: saddle offset calibrated against the Equus bounding box
+    (rider hips land at 1.51 m, just below the 1.61 m withers); the Mixamo
+    seat pose is additive bone deltas (thigh -0.62 X / ±1.20 Z, calf
+    -0.35 X) — feet straddle 1.08 m apart at the horse's sides. VLM-verified
+    screenshots in `re/shots/v4/`.
+  - *Smooth mounting*: 0.65 s ease-out arc (hop over the saddle) + 0.4 s
+    dismount hop. Riding mutes the Idle clip so the procedural seat pose
+    owns the bones; dismount restores clip weights.
+  - *No more foot-slide*: new `animator.setGroundSpeed(mps)` converts true
+    ground speed to per-gait playback using the stride law (one cycle
+    covers `2*stride` m). The mount and every wild horse call it each
+    frame — hooves plant instead of skating.
+- **Character facing fixed (again, with measurement this time)**: heading
+  convention is `atan2(v.x, v.z)` (heading 0 = +Z travel) and the Soldier
+  sculpt faces -Z, so `model.rotation.y = PI`. Probe
+  `scripts/probe_facing2.js` prints the visor-vs-body sign — run it before
+  touching rotations.
+- **Character customization (U)**: 12-colour outfit palette, tinted live on
+  the body material, saved to localStorage, re-applied on boot.
+- **New wildlife (real animated GLBs, CC0 Quaternius)**: deer herds
+  (skittish, bound away at 6.5 m/s, regroup to the herd centroid), foxes
+  (circle you by day, raid the sheepfolds at night), and a husky companion
+  that lives at your home hamlet and trots after you. Each species: 13
+  embedded clips, per-instance skeletons (re-parse spawn), state->clip
+  crossfades.
+- **Human villagers (RDR2-style schedules)**: aryan/ruksana villagers walk
+  waypoint slots around their hamlet — fields by morning, social at noon,
+  campfire circle at dusk, lie down to sleep at night. Talk to them (E)
+  for rotating dialogue lines.
+- **Named places (BGMI-style map)**: the full map (M) now labels every
+  village, pond, grove and den with deterministic names (Ashbrook,
+  Thornmere...) — same village, same name, every time.
+- **Trees and rocks are solid**: harvestables within 45 m register physics
+  colliders (trunk sphere at chest height, steppable rock spheres) synced
+  every 0.5 s as you stream/chop.
+- **Calm horses**: herds graze 18-40 s between short strolls (was 4-10 s),
+  amble at 0.7 m/s, and graze-drift their heading instead of marching.
+- **Funny bits**: goat scream on hit (real sample), fox snarl, dog bark.
+- **ARCHITECTURE.md**: full system map + step-by-step recipes (add a
+  species in 15 min, the facing law, the stride law, the debug surface,
+  the verification workflow) so future features slot in without
+  re-deriving any of this.
+
 ## Valleybound v5.0 — living valley: sound, herds, gathering & building
 
 - **Character facing fixed**: the Soldier GLB is authored facing -Z (same

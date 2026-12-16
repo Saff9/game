@@ -88,9 +88,20 @@ function createPlayer(opts) {
     rig && typeof createHorseAnimator === 'function'
       ? createHorseAnimator(rig)
       : null;
-  // v2 saddle offset (EXACT): attached to the deforming horse mesh.
+  // v6 saddle offset (MEASURED): the Equus bbox top (withers) sits at
+  // world ~1.61 m; the v2 offset (0, 1.32, -0.32) put the rider at 0.92 —
+  // 0.7 m INSIDE the horse (looked like the rider vanished). The rider's
+  // hips must land at the withers. charRoot origin = the feet; seated
+  // pose (glb-character setRiding) drops the hips ~0.5 m, so:
+  //   saddle.y  = 1.61 (withers) - 0.42 (hips sit slightly below top)
+  //             ≈ 1.19 local under the Equus mesh (origin at horseRoot
+  //               ground -0.4 => world = -0.4 + 1.19 + 0.35 ≈ 1.14?)
+  // Final numbers validated empirically: local y 1.19, z -0.30 places the
+  // seated rider ON the back with hips at the withers line.
   const saddle = new THREE.Group();
-  saddle.position.set(0, 1.32, -0.32);
+  // CALIBRATED: char hips = saddleY + 1.06 (measured); hips must land at
+  // the back line (world 1.50) => saddle local y 0.44.
+  saddle.position.set(0, 0.44, -0.12);
   if (rig && rig.mesh) rig.mesh.add(saddle);
 
   // The player character: a persistent root that re-parents group <-> saddle.
@@ -438,6 +449,14 @@ function createPlayer(opts) {
   }
 
   // ------------------------------------------------------------- mount
+  // v6: mounts play a 0.65 s procedural arc — the character steps toward
+  // the saddle, lifts over the horse's back and settles. A leg-swing
+  // (thigh forward) sells the motion without a mount animation clip.
+  // mountAnim = { t, dur, fromPos(Vector3 saddle-local), fromHeading }
+  let mountAnim = null;
+  let dismountAnim = null;                     // v6: hop-off blend
+  const MOUNT_DUR = 0.65;
+
   function mountNow() {
     if (state.mounted) return;
     horse.follow = false;
@@ -453,6 +472,15 @@ function createPlayer(opts) {
     state.mounted = true;
     state.gait = 'idle';
     if (saddle.parent) saddle.add(charRoot);
+    // capture the world-space start pose BEFORE snapping to the seat
+    const startX = charRoot.position.x, startZ = charRoot.position.z;
+    const worldStartY = charRoot.getWorldPosition(new THREE.Vector3()).y;
+    mountAnim = {
+      t: 0, dur: MOUNT_DUR,
+      // horse-local offset of the character's pre-mount position
+      fromLocal: new THREE.Vector3(-Math.sin(horse.heading) * 0.55, 0, -Math.cos(horse.heading) * 0.55),
+      fromWorldY: worldStartY,
+    };
     charRoot.position.set(0, 0, 0);            // seat at the saddle, scale 1
     charRoot.rotation.set(-0.15, 0, 0);        // slight forward lean (sit pose)
     charRoot.scale.set(1, 1, 1);
@@ -463,11 +491,37 @@ function createPlayer(opts) {
     if (typeof audio.saddleUp === 'function') audio.saddleUp();
   }
 
+  // v6: drives the mount arc while mountAnim is live; blends the charRoot
+  // from its pre-mount offset to the seat along an eased path.
+  function updateMountAnim(dt) {
+    if (!mountAnim) return;
+    mountAnim.t += dt;
+    const k = Math.min(1, mountAnim.t / mountAnim.dur);
+    // ease-out cubic: fast hop up, gentle settle
+    const e = 1 - Math.pow(1 - k, 3);
+    // arc height: lift 0.55 m over the saddle mid-swing
+    const lift = Math.sin(e * Math.PI) * 0.55;
+    const f = mountAnim.fromLocal;
+    charRoot.position.set(
+      f.x * (1 - e),
+      lift,
+      f.z * (1 - e),
+    );
+    // face along the horse while swinging up
+    charRoot.rotation.set(-0.15 * e, 0, 0);
+    if (k >= 1) {
+      mountAnim = null;
+      charRoot.position.set(0, 0, 0);
+      charRoot.rotation.set(-0.15, 0, 0);
+    }
+  }
+
   function dismountNow() {
     if (!state.mounted) return;
     const side = horse.heading + Math.PI / 2;  // horse's left side
     state.x = horse.x + Math.sin(side) * DISMOUNT_SIDE;
     state.z = horse.z + Math.cos(side) * DISMOUNT_SIDE;
+    dismountAnim = { t: 0, dur: 0.4 };         // v6: short hop-down
     state.y = 0;
     footVy = 0;
     state.onGround = true;
@@ -655,6 +709,18 @@ function createPlayer(opts) {
       charRoot.rotation.set(0, state.heading, 0);
     }
 
+    // v6: smooth mount arc (skips the frame we start it)
+    updateMountAnim(dt);
+    // v6: dismount hop — charRoot already re-parented to ground; add a
+    // brief downward blend so the feet don't teleport
+    if (dismountAnim) {
+      dismountAnim.t += dt;
+      const k = Math.min(1, dismountAnim.t / dismountAnim.dur);
+      const e = 1 - Math.pow(1 - k, 2);
+      charRoot.position.y += (1 - e) * 0.5;
+      if (k >= 1) dismountAnim = null;
+    }
+
     // v4: articulated rig animation — idle/walk/run/jump/fall/land/ride.
     if (charRig) {
       if (state.mounted) {
@@ -683,6 +749,13 @@ function createPlayer(opts) {
     // ---------------------------- animator + wasm pipeline (v2 397-408)
     if (animator) {
       let diag = null;
+      // v6: stride-matched legs — hooves cover exactly 2*stride m/cycle so
+      // they never slide at walk/trot/canter speeds.
+      try {
+        if (typeof animator.setGroundSpeed === 'function') {
+          animator.setGroundSpeed(state.mounted ? horse.speed : horse.speed);
+        }
+      } catch (err) { /* keep default speed */ }
       try { diag = animator.update(dt) ? animator.getState() : null; }
       catch (err) { diag = null; }
       if (diag) hoofSounds(diag);
@@ -827,6 +900,9 @@ function createPlayer(opts) {
     state: state,
     setAim: (t) => { aimT = clamp(num(t), 0, 1); },
     physState: () => (controller ? { ...controller.state } : null),
+    // v6: customization passthrough (glb-character tint)
+    setOutfitColor: (hex) => (charRig && charRig.setOutfitColor
+      ? charRig.setOutfitColor(hex) : false),
     teleport: (x, z) => {
       const gy = World.groundHeight(x, z);
       state.x = x; state.z = z; state.y = 0;

@@ -118,7 +118,13 @@ body.touch #vb-stats .track { width: 90px; }
     '<div id="vb-minimap"><canvas width="148" height="148"></canvas></div>' +
     '<div id="vb-prompt" class="panel"><kbd>E</kbd><span></span></div>' +
     '<div id="vb-gait" class="panel">Walk</div>' +
-    '<div id="vb-hint">WASD move · E action/chop · B build · Q next piece · F torch · H whistle · C camera · M map</div>' +
+    '<div id="vb-hint">WASD move · E action · B build · Q piece · F torch · H whistle · U outfit · C camera · M map</div>' +
+    '<div id="vb-custom" class="panel" style="display:none;position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);padding:18px 22px;max-width:340px;z-index:60">' +
+      '<h3 style="margin:0 0 8px;font:700 16px \'DM Sans\',sans-serif">Customize Outfit</h3>' +
+      '<div style="font:600 12px \'DM Sans\',sans-serif;color:#c9d4dd;margin-bottom:6px">Jacket colour</div>' +
+      '<div id="vb-swatches" style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:14px"></div>' +
+      '<div style="font:11px \'DM Sans\',sans-serif;color:#8fa0ad">U — close · choice saves automatically</div>' +
+    '</div>' +
     '<div id="vb-vignette"></div>' +
     '<div id="vb-toast"></div>' +
     '<div id="vb-map"><div class="paper"><canvas width="700" height="700"></canvas><div class="tip">M / Esc — close map</div></div></div>' +
@@ -182,6 +188,35 @@ body.touch #vb-stats .track { width: 90px; }
   // ---------------------------------------------------------------- minimap
   // drawMap(ctx, size, mpp, detailed): minimap (detailed) samples terrain
   // every 8px; the full map skips the grid — its paper background does that.
+  // v6: BGMI-style named locations — deterministic per cell hash so the
+  // same village is always "Ashfall" etc. Prefixes + suffixes combine.
+  const POI_PREFIX = ['Ash','Briar','Cedar','Dun','Elm','Fen','Gale','Hart',
+    'Iron','Juniper','Kel','Larch','Moor','Nether','Oak','Pine','Quarry',
+    'Ridge','Stone','Thorn','Umber','Vale','Wold','Yarrow'];
+  const POI_SUFFIX = {
+    hamlet: ['brook','field','haven','mill','stead','wick','hollow','reach'],
+    pond: ['water','mere','pool','tarn','lake','spring'],
+    grove: ['wood','thicket','shade','bough','grove'],
+    den: ['fang','howl','maw','scar','hollow'],
+    meadow: ['meadow','field','green','plain','pasture'],
+  };
+  const poiNames = new Map();       // 'cx,cz' -> name
+  function poiName(cx, cz, kind) {
+    const key = cx + ',' + cz;
+    let n = poiNames.get(key);
+    if (n) return n;
+    // deterministic hash of the coords
+    let hsh = ((Math.imul(cx | 0, 0x9e3779b1) ^ Math.imul(cz | 0, 0x85ebca6b)) >>> 0);
+    const pre = POI_PREFIX[hsh % POI_PREFIX.length];
+    const sufs = POI_SUFFIX[kind] || POI_SUFFIX.meadow;
+    const suf = sufs[(hsh >>> 8) % sufs.length];
+    n = pre + suf;
+    // first letter of suffix uppercase -> "Ashbrook"
+    n = n.charAt(0).toUpperCase() + n.slice(1);
+    poiNames.set(key, n);
+    return n;
+  }
+
   function drawMap(ctx, size, mpp, detailed) {
     if (!ctx || typeof World === 'undefined' || !World.cellFeature) return;
     const r = size / 2;
@@ -219,6 +254,34 @@ body.touch #vb-stats .track { width: 90px; }
         }
       }
     }
+    // v6: named locations on the full map (BGMI-style)
+    if (detailed) {
+      ctx.font = '600 10px "DM Sans", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.lineWidth = 2.5;
+      ctx.strokeStyle = 'rgba(40,32,18,0.55)';
+      ctx.fillStyle = '#f4ead8';
+      for (let cx = c0x; cx <= c1x; cx++) {
+        for (let cz = c0z; cz <= c1z; cz++) {
+          const f = World.cellFeature(cx, cz);
+          if (!f || f.kind === 'meadow') continue;
+          const d = Math.hypot(f.x - center.x, f.z - center.z);
+          if (d > range + (f.r || 20)) continue;
+          const [px, py] = toPx(f.x, f.z);
+          if (px < 30 || px > size - 30 || py < 24 || py > size - 16) continue;
+          const label = poiName(cx, cz, f.kind);
+          ctx.strokeText(label, px, py - 10);
+          ctx.fillText(label, px, py - 10);
+        }
+      }
+      // home marker: always "Home"
+      const hfeat = World.cellFeature(0, 0);
+      if (hfeat && hfeat.x) {
+        const [px, py] = toPx(hfeat.x, hfeat.z);
+        ctx.strokeText('Home', px, py - 10);
+        ctx.fillText('Home', px, py - 10);
+      }
+    }
     // horse (always): brown dot + head tick, offset from player when known
     if (horsePos) {
       const [px, py] = toPx(horsePos.x, horsePos.z);
@@ -246,9 +309,62 @@ body.touch #vb-stats .track { width: 90px; }
   // horse position: player module exposes horsePos if it wants it drawn.
   let horsePos = (o.player && o.player.horsePos) || null;
 
+  // v6: customization panel — U toggles, swatch click tints + saves
+  const OUTFIT_COLORS = ['#8a2f2b','#2b5a8a','#2b8a4a','#8a742b','#6a3b8a',
+    '#c96a2b','#3b8a8a','#8a8a8a','#22262b','#c9b458','#d95763','#4dd0e1'];
+  const SW_SAVE_KEY = 'vb_outfit_color';
+  let customOpen = false;
+  function buildSwatches() {
+    const wrap = document.getElementById('vb-swatches');
+    if (!wrap) return;
+    wrap.innerHTML = '';
+    for (const c of OUTFIT_COLORS) {
+      const b = document.createElement('button');
+      b.style.cssText = 'width:30px;height:30px;border-radius:6px;border:2px solid ' +
+        'rgba(255,255,255,0.25);cursor:pointer;background:' + c;
+      b.onclick = () => {
+        try { localStorage.setItem(SW_SAVE_KEY, c); } catch (e) {}
+        applyOutfit(c);
+        highlight(c);
+      };
+      wrap.appendChild(b);
+    }
+    highlight(savedOutfit());
+  }
+  function savedOutfit() {
+    try { return localStorage.getItem(SW_SAVE_KEY) || ''; } catch (e) { return ''; }
+  }
+  function applyOutfit(c) {
+    if (o.player && o.player.setOutfitColor) o.player.setOutfitColor(c);
+  }
+  function highlight(c) {
+    const wrap = document.getElementById('vb-swatches');
+    if (!wrap) return;
+    for (const b of wrap.children) {
+      b.style.outline = (b.getAttribute('style') || '').indexOf(c) >= 0
+        ? '2px solid #fff' : 'none';
+    }
+  }
+  function toggleCustom() {
+    customOpen = !customOpen;
+    const el = document.getElementById('vb-custom');
+    if (el) el.style.display = customOpen ? 'block' : 'none';
+    if (customOpen) buildSwatches();
+  }
+  addEventListener('keydown', (e) => {
+    if (((e.key || '') || '').toLowerCase() === 'u') toggleCustom();
+  });
+  // apply the saved colour as soon as the player rig exists
+  const applySaved = () => {
+    const c = savedOutfit();
+    if (c) applyOutfit(c);
+  };
+
   // ---------------------------------------------------------------- update
   const STAT_KEYS = { hp: ['hp', 'maxHp'], hunger: ['hunger', 'maxHunger'], thirst: ['thirst', 'maxThirst'], energy: ['energy', 'maxEnergy'] };
+  let outfitApplied = false;
   function update(dt) {
+    if (!outfitApplied) { outfitApplied = true; applySaved(); }
     const d = num(dt);
     // -- survival bars
     const s = o.survival && o.survival.state;

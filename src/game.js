@@ -91,6 +91,10 @@ function createGame(opts) {
 
   const grass = createGrass(assets.tex, scene);
 
+  // v6: human villagers with daily schedules
+  const npcs = createNPCs(assets, bus, audio, vfx);
+  scene.add(npcs.group);
+
   // v5: wild horses — each a fresh createModel() from the embedded equus.bin
   // (own skeleton; no clone skinning bugs). EMBED.equus is the same binary
   // main.js used for the player's mount.
@@ -209,6 +213,10 @@ function createGame(opts) {
   let running = false;
   let aimCharge = 0;            // v4: RMB stone charge 0..1
 
+  // v6: tree/rock collision sync state (frame-loop helpers)
+  const treeCols = new Map();         // harvestable key -> collider id
+  let treeColT = 0;                   // sync timer
+
   function frame(now) {
     requestAnimationFrame(frame);
     const dt = clamp((now - last) / 1000, 0, 0.1);
@@ -229,6 +237,29 @@ function createGame(opts) {
     // 2. player (movement + horse + pipeline lighting)
     player.update(dt, t, timeOfDay, phase);
 
+    // v6: tree/rock collision — sync physics colliders for harvestables
+    // near the player (dynamic: follows streaming + chopping). Rocks get a
+    // fat low sphere (steppable), trees a trunk sphere at chest height.
+    treeColT -= dt;
+    if (treeColT <= 0) {
+      treeColT = 0.5;
+      const ppos = player.pos;
+      const near = props.harvestablesNear
+        ? props.harvestablesNear(ppos, 45) : [];
+      const wanted = new Set();
+      for (const h of near) {
+        wanted.add(h.key);
+        if (treeCols.has(h.key)) continue;
+        const r = h.kind === 'rock' ? 0.9 : 0.42;
+        const y = World.groundHeight(h.x, h.z) + (h.kind === 'rock' ? 0.35 : 1.0);
+        treeCols.set(h.key, player.addCollider(
+          new THREE.Vector3(h.x, y, h.z), r));
+      }
+      for (const [key, id] of treeCols) {
+        if (!wanted.has(key)) { player.removeCollider(id); treeCols.delete(key); }
+      }
+    }
+
     // 3. torch — the player module handles the F edge itself (setTorch);
     //    we only mirror the state to the registry (wolves fear torches).
     registry.updateTorch(player.torchOn);
@@ -247,6 +278,8 @@ function createGame(opts) {
       }
     }
     wildlife.update(dt, t, p, player.state.speed, phase, wolvesNear);
+    // v6: villagers follow their daily schedule
+    npcs.update(dt, t, p, timeOfDay, phase);
 
     // 5. night fireflies follow the player
     vfx.updateFireflies(t, p.x, p.z, phase);
@@ -284,6 +317,15 @@ function createGame(opts) {
       let handled = false;
       if (gatherActive) {
         handled = gather.action(p, player.state.heading);
+      }
+      if (!handled) {
+        // v6: villager dialogue (nearest within talk range)
+        const npcNear = npcs.nearest(p);
+        if (npcNear && !player.state.mounted) {
+          const line = npcs.talk(npcNear);
+          if (line && hud.toast) hud.toast(line);
+          handled = true;
+        }
       }
       if (!handled) {
         const res = interact.action();
@@ -445,8 +487,10 @@ function createGame(opts) {
     camPos: () => camera.position.toArray().map((n) => Math.round(n * 10) / 10),
   };
   game.sfx = sfx;                // v5 debug/probe surface
+  game.world = World;            // v6 debug/probe surface (groundHeight)
   game.gather = gather;          // v5 debug/probe surface
   game.wildlife = wildlife;      // v5 debug/probe surface
+  game.npcs = npcs;              // v6 debug/probe surface
   window.__game = game;
   return game;
 }

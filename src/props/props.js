@@ -269,6 +269,18 @@ function createProps(assets, bus, audio) {
     return true;
   }
 
+  // v6 API: all live harvestables within r of pos (tree collision sync)
+  function harvestablesNear(pos, r) {
+    const out = [];
+    const r2 = (r == null ? Infinity : r) * (r == null ? 1 : r);
+    for (const h of harvestables.values()) {
+      if (h.gone) continue;
+      const d2 = (h.x - pos.x) * (h.x - pos.x) + (h.z - pos.z) * (h.z - pos.z);
+      if (d2 <= r2) out.push(h);
+    }
+    return out;
+  }
+
   // v5 API: nearest harvestable within r of pos
   function nearestHarvestable(pos, r) {
     let best = null, bd = r == null ? Infinity : r;
@@ -1113,6 +1125,7 @@ function createProps(assets, bus, audio) {
     update,
     bindTextures,
     nearestHarvestable,
+    harvestablesNear,
     harvest,
     appleSpots,
     removeApple,

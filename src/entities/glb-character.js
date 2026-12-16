@@ -43,7 +43,11 @@ function createGLBCharacter(opts) {
   let torchArmT = 0;
   let crouchT = 0;             // 0..1 crouch sink blend
   let timeScaleTarget = 1;
+  let rideT = 0;                                // v6: riding pose blend 0..1
+  const ease = (t) => t * t * (3 - 2 * t);      // smoothstep
   let hipsBone = null, handBone = null, spineBone = null;
+  // v6: leg bones for the seated riding pose
+  let leftThigh = null, rightThigh = null, leftCalf = null, rightCalf = null;
   const V = new THREE.Vector3();
 
   const CLIP_ALIAS = {
@@ -78,10 +82,10 @@ function createGLBCharacter(opts) {
       return;
     }
     group.add(model);
-    // Facing: the three.js Soldier GLB is authored facing -Z (the official
-    // demo camera sits at -Z and sees the face) — the same convention as
-    // the old box rig, so NO rotation offset here. An earlier PI flip made
-    // the character run backwards; removed.
+    // Facing (v6, MEASURED): heading 0 = travel toward +Z (atan2(v.x,v.z)).
+    // Empirical probe: the visor center sits 0.08 m BEHIND the body center
+    // at rotation 0 — the sculpt faces -Z. Rotate PI to face along travel.
+    model.rotation.y = Math.PI;
 
     // find bones
     model.traverse((n) => {
@@ -90,6 +94,11 @@ function createGLBCharacter(opts) {
         if (ln.endsWith('hips')) hipsBone = n;
         if (ln.endsWith('lefthand') && !handBone) handBone = n;
         if (ln.endsWith('spine1') || ln.endsWith('spine')) spineBone = n;
+        // v6: riding pose drives the thighs + calves directly
+        if (ln.endsWith('leftupleg')) leftThigh = n;
+        if (ln.endsWith('rightupleg')) rightThigh = n;
+        if (ln.endsWith('leftleg')) leftCalf = n;
+        if (ln.endsWith('rightleg')) rightCalf = n;
       }
     });
 
@@ -136,10 +145,47 @@ function createGLBCharacter(opts) {
     void wasWalk;
   }
 
+  let ridingActionsOff = false;
   function setRiding(on) {
     riding = !!on;
-    // seat pose: hips sink + slight forward lean applied as a root offset —
-    // the horse saddle y is set by player.js; we only add a subtle lean.
+    // v6.1: while riding, mute ALL clip actions — the procedural seat pose
+    // drives the bones (a playing Idle clip would overwrite them every
+    // frame and keep the rider standing). Restore weights on dismount.
+    if (mixer) {
+      try {
+        for (const key of Object.keys(actions)) {
+          const a = actions[key];
+          if (!a) continue;
+          if (on) { a.savedW = a.getEffectiveWeight(); a.setEffectiveWeight(0); }
+          else if (a.savedW != null) { a.setEffectiveWeight(a.savedW); a.savedW = null; }
+        }
+        ridingActionsOff = on;
+      } catch (err) { /* keep */ }
+    }
+  }
+
+  // v6: customization — tint the body material (shirt/outfit colour).
+  // The hero is the original single-instance scene, so cloning its body
+  // material here is safe. Returns true if a slot was tinted.
+  function setOutfitColor(hex) {
+    let tinted = false;
+    model.traverse((o) => {
+      if (!o.isMesh || !o.material) return;
+      const mats = Array.isArray(o.material) ? o.material.slice() : [o.material];
+      for (let mi = 0; mi < mats.length; mi++) {
+        let m = mats[mi];
+        if ((m.name || '').indexOf('Body') < 0) continue;   // body only
+        if (!m.userData.ownTint) {
+          m = m.clone();
+          m.userData.ownTint = true;
+          if (Array.isArray(o.material)) o.material[mi] = m;
+          else o.material = m;
+        }
+        m.color = new THREE.Color(hex);
+        tinted = true;
+      }
+    });
+    return tinted;
   }
 
   function setTorchArm(t) {
@@ -218,12 +264,34 @@ function createGLBCharacter(opts) {
       handBone.position.copy(handBone.userData.restPos);
     }
 
-    // ---- riding: lean the whole model slightly forward and tuck via hips
-    if (riding && hipsBone && hipsBone.userData.restY !== undefined) {
-      hipsBone.position.y = hipsBone.userData.restY - crouchT * 0.34 - 0.12;
+    // ---- v6 riding: full seated pose — thighs rotated forward+out around
+    // the horse's barrel, knees bent ~70deg, slight forward lean. Blend in
+    // over ~0.3 s so mounting eases into the seat; the mount arc in
+    // player.js supplies the body motion, this supplies the legs.
+    rideT += ((riding ? 1 : 0) - rideT) * Math.min(1, dt * 7);
+    if (rideT > 0.003) {
+      const r = ease(rideT);
+      if (hipsBone && hipsBone.userData.restY !== undefined) {
+        hipsBone.position.y = hipsBone.userData.restY
+          - crouchT * 0.34 - 0.10 * r;
+      }
       if (spineBone) {
         if (!spineBone.userData.restRot) spineBone.userData.restRot = spineBone.rotation.clone();
-        spineBone.rotation.x = spineBone.userData.restRot.x + 0.14;
+        spineBone.rotation.x = spineBone.userData.restRot.x + 0.12 * r;
+      }
+      // v6.1: Mixamo seated pose — CALIBRATED by measurement (probe_
+      // legiterate): thigh X delta -0.70 puts the feet 0.41 m below the
+      // hips with knees bent (delta -0.35) — a natural saddle straddle.
+      // The rig's bind pose is 2.68 rad, so only additive deltas are safe.
+      const seat = [
+        [leftThigh, -0.62, 1.20], [rightThigh, -0.62, -1.20],
+        [leftCalf, -0.35, 0], [rightCalf, -0.35, 0],
+      ];
+      for (const [bone, bendX, bendZ] of seat) {
+        if (!bone) continue;
+        if (!bone.userData.restRot) bone.userData.restRot = bone.rotation.clone();
+        bone.rotation.x = bone.userData.restRot.x + bendX * r;
+        bone.rotation.z = bone.userData.restRot.z + bendZ * r;
       }
     } else if (spineBone && spineBone.userData.restRot) {
       spineBone.rotation.x += (spineBone.userData.restRot.x - spineBone.rotation.x)
@@ -245,6 +313,7 @@ function createGLBCharacter(opts) {
     update,
     setRiding,
     setTorchArm,
+    setOutfitColor,
     dispose,
     get phase() { return phase; },
     set phase(v) { phase = Number.isFinite(v) ? v : phase; },

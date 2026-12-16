@@ -57,6 +57,9 @@ function createRegistry(assets, bus, audio, vfx) {
   const volByDist = (d) => clamp(1 - d / R_HEAR, 0.15, 1);
   const KIND_FALLBACK = {
     cow: { height: 1.4, radius: 0.7 },
+    deer: { height: 1.45, radius: 0.5 },       // v6
+    fox: { height: 0.55, radius: 0.3 },        // v6
+    husky: { height: 0.72, radius: 0.35 },     // v6
     goat: { height: 0.9, radius: 0.35 },
     sheep: { height: 0.95, radius: 0.4 },
     wolf: { height: 0.85, radius: 0.35 },
@@ -73,6 +76,7 @@ function createRegistry(assets, bus, audio, vfx) {
   // --------------------------------------------------------------- state
   const group = new THREE.Group();
   const animals = [];
+  let huskySpawned = false;              // v6: one companion dog at home
   const cells = new Map();         // 'cx,cz' -> { key, cx, cz, dist, agents }
   const manualCells = new Map();   // 'manual_cx,cz' -> { key, cx, cz, agents }
   const suppressed = new Set();    // cells dropped by caps; retried once out of range
@@ -99,9 +103,43 @@ function createRegistry(assets, bus, audio, vfx) {
     return found;
   }
 
+  const SKINNED_KINDS = { deer: true, fox: true, husky: true };
+
   function makeAgent(kind, x, z, cellKey, cellCx, cellZ, id, homeX, homeZ, rand) {
     const obj3d = assets.spawn(kind);
     const inf = infoFor(kind);
+    // v6: skinned species get a per-instance AnimationMixer + clip map.
+    // The re-parsed spawn (assets.spawnSkinnedAnimalAsync path is used by
+    // spawn() via SKINNED_ANIMALS) has its own skeleton, so per-agent
+    // mixers are safe.
+    let mixer = null;
+    const clips = {};
+    if (SKINNED_KINDS[kind] && typeof THREE !== 'undefined' &&
+        typeof THREE.AnimationMixer === 'function') {
+      try {
+        const anims = assets.animalAnimations ? assets.animalAnimations(kind) : [];
+        if (anims && anims.length) {
+          mixer = new THREE.AnimationMixer(obj3d);
+          const wants = {
+            idle: /Idle_2$|Idle$/i, eat: /Eating$/i,
+            walk: /Walk$/i, gallop: /Gallop$/i,
+            attack: /Attack_Headbutt$|Attack_Kick$/i,
+          };
+          for (const clip of anims) {
+            const n = clip.name || '';
+            for (const key in wants) {
+              if (!clips[key] && wants[key].test(n)) {
+                clips[key] = mixer.clipAction(clip);
+                clips[key].play();
+                clips[key].setEffectiveWeight(0);
+                clips[key].enabled = true;
+              }
+            }
+          }
+          if (clips.idle) clips.idle.setEffectiveWeight(1);
+        }
+      } catch (err) { mixer = null; }
+    }
     let blob = null;
     if (vfx && vfx.blobDisc) {
       blob = vfx.blobDisc();
@@ -116,8 +154,8 @@ function createRegistry(assets, bus, audio, vfx) {
       id, kind, obj3d, x, z,
       heading, desiredHeading: heading,
       speed: 0, animSpeed: 0,
-      state: kind === 'wolf' ? 'wander' : 'graze',
-      hp: kind === 'wolf' ? 40 : 30,
+      state: kind === 'wolf' ? 'wander' : kind === 'fox' ? 'prowl' : 'graze',
+      hp: kind === 'wolf' ? 40 : kind === 'deer' ? 20 : 30,
       homeX, homeZ,
       timer: 3 + rand() * 6,          // first graze / direction-change timer
       bobPhase: rand() * TAU,
@@ -131,6 +169,7 @@ function createRegistry(assets, bus, audio, vfx) {
       tx: 0, tz: 0,                   // drink target
       circleDir: rand() < 0.5 ? 1 : -1,
       headNode: findHeadNode(obj3d),
+      mixer, clips, animKey: 'idle',       // v6 skinned playback
     };
     animals.push(a);
     return a;
@@ -180,9 +219,10 @@ function createRegistry(assets, bus, audio, vfx) {
       if (r() < 0.55) {                        // one flock per cell, one kind
         const pick = r();
         let kind, n;
-        if (pick < 0.40) { kind = 'sheep'; n = 3 + Math.floor(r() * 3); }   // 3-5
-        else if (pick < 0.72) { kind = 'goat'; n = 2 + Math.floor(r() * 2); } // 2-3
-        else { kind = 'cow'; n = 2 + Math.floor(r() * 2); }                // 2-3
+        if (pick < 0.32) { kind = 'sheep'; n = 3 + Math.floor(r() * 3); }   // 3-5
+        else if (pick < 0.58) { kind = 'goat'; n = 2 + Math.floor(r() * 2); } // 2-3
+        else if (pick < 0.80) { kind = 'cow'; n = 2 + Math.floor(r() * 2); } // 2-3
+        else { kind = 'deer'; n = 2 + Math.floor(r() * 3); }               // v6: 2-4
         const base = jitterInCell(cx, cz, r, null);
         for (let i = 0; i < n; i++) {
           const p = jitterInCell(cx, cz, r, null);
@@ -206,15 +246,34 @@ function createRegistry(assets, bus, audio, vfx) {
           homeX: f.x, homeZ: f.z,              // territory anchor = den center
         });
       }
-    } else if (f.kind === 'grove' || f.kind === 'pond' || f.kind === 'hamlet') {
-      if (r() < 0.20) {                        // small mixed group
-        const n = 1 + Math.floor(r() * 2);     // 1-2 of any friendly kind
+    } else if (f.kind === 'grove') {
+      if (r() < 0.35) {                        // grove: fox territory (v6)
+        plan.push({ kind: 'fox', x: f.x + 6, z: f.z + 6, homeX: f.x, homeZ: f.z });
+        if (r() < 0.4) plan.push({ kind: 'fox', x: f.x - 7, z: f.z - 5, homeX: f.x, homeZ: f.z });
+      }
+      if (r() < 0.20) {                        // small friendly group
+        const n = 1 + Math.floor(r() * 2);
         for (let i = 0; i < n; i++) {
           const pick = r();
           const kind = pick < 0.34 ? 'sheep' : pick < 0.67 ? 'goat' : 'cow';
           const p = jitterInCell(cx, cz, r, f);
           plan.push({ kind, x: p.x, z: p.z, homeX: p.x, homeZ: p.z });
         }
+      }
+    } else if (f.kind === 'pond' || f.kind === 'hamlet') {
+      if (r() < 0.20) {                        // small mixed group
+        const n = 1 + Math.floor(r() * 2);
+        for (let i = 0; i < n; i++) {
+          const pick = r();
+          const kind = pick < 0.34 ? 'sheep' : pick < 0.67 ? 'goat' : 'cow';
+          const p = jitterInCell(cx, cz, r, f);
+          plan.push({ kind, x: p.x, z: p.z, homeX: p.x, homeZ: p.z });
+        }
+      }
+      // v6: the home hamlet keeps a husky companion for the player
+      if (f.kind === 'hamlet' && f.home && !huskySpawned) {
+        huskySpawned = true;
+        plan.push({ kind: 'husky', x: f.x + 4, z: f.z + 4, homeX: f.x, homeZ: f.z });
       }
     }
 
@@ -360,6 +419,150 @@ function createRegistry(assets, bus, audio, vfx) {
     avoidWater(a, nx, nz);
     a.x += Math.sin(a.heading) * speed * dt;
     a.z += Math.cos(a.heading) * speed * dt;
+  }
+
+  // ------------------------------------------------------------ v6 deer AI
+  // Skittish herd animal: grazes, bounds away at speed when anything comes
+  // within 16 m (player, wolf, fox), regroups toward the herd centroid.
+  function updateDeer(a, dt, px, pz, playerSpeed, phase) {
+    const dPlayer = Math.hypot(a.x - px, a.z - pz);
+    // --- flee triggers (wider range than cattle: real deer flightiness)
+    if (a.state !== 'flee' && a.state !== 'sleep') {
+      let threat = null, td = 16;
+      if (dPlayer < (playerSpeed > 2 ? 18 : 12)) { threat = { x: px, z: pz }; td = dPlayer; }
+      for (const o of animals) {
+        if (o.kind !== 'wolf' && o.kind !== 'fox') continue;
+        const d = Math.hypot(a.x - o.x, a.z - o.z);
+        if (d < td) { td = d; threat = { x: o.x, z: o.z }; }
+      }
+      if (threat) {
+        a.state = 'flee';
+        a.timer = 5;
+        a.desiredHeading = Math.atan2(a.x - threat.x, a.z - threat.z);
+        if (td < 8 && audio && audio.S) audio.S('ui_unlock');  // soft alert snort
+      }
+    }
+    if (phase === 'night') {
+      if (a.state !== 'flee' && a.state !== 'sleep') a.state = 'sleep';
+    } else if (a.state === 'sleep') { a.state = 'graze'; a.timer = 2 + Math.random() * 4; }
+
+    switch (a.state) {
+      case 'sleep': moveAgent(a, dt, 0); break;
+      case 'flee': {
+        a.timer -= dt;
+        // regroup: veer toward herd centroid while fleeing
+        let cx = 0, cz = 0, n = 0;
+        for (const o of animals) if (o.kind === 'deer') { cx += o.x; cz += o.z; n++; }
+        if (n > 1) {
+          cx /= n; cz /= n;
+          const toHerd = Math.atan2(cx - a.x, cz - a.z);
+          let d = toHerd - a.desiredHeading;
+          while (d > Math.PI) d -= TAU; while (d < -Math.PI) d += TAU;
+          a.desiredHeading += d * dt * 0.4;
+        }
+        if (a.timer <= 0) { a.state = 'graze'; a.timer = 3 + Math.random() * 5; }
+        moveAgent(a, dt, 6.5);               // bounding flight
+        break;
+      }
+      default: {                              // graze / wander
+        a.timer -= dt;
+        if (a.timer <= 0) {
+          a.timer = 5 + Math.random() * 8;
+          if (Math.random() < 0.45) { a.state = 'wander'; a.desiredHeading = Math.random() * TAU; }
+          else a.state = 'graze';
+        }
+        moveAgent(a, dt, a.state === 'wander' ? 1.4 : 0);
+        break;
+      }
+    }
+  }
+
+  // ------------------------------------------------------------- v6 fox AI
+  // Curious prowler: circles the player at 10-14 m by day, raids the
+  // sheep/goat flocks at night (a real hunt: dashes in, triggers their
+  // flee, "kills" nothing — the ecology stays peaceful, it's the theatre).
+  function updateFox(a, dt, px, pz, playerSpeed, phase) {
+    const dPlayer = Math.hypot(a.x - px, a.z - pz);
+    if (phase === 'day') {
+      // circle the player when near, else prowl home
+      if (a.state !== 'circle' && dPlayer < 26) { a.state = 'circle'; a.circleT = 0; }
+      if (a.state === 'circle') {
+        if (dPlayer > 34) { a.state = 'prowl'; a.timer = 3; }
+        a.circleT += dt;
+        const ang = Math.atan2(a.x - px, a.z - pz) + 0.35;   // orbit
+        const tx = px + Math.sin(ang) * 12, tz = pz + Math.cos(ang) * 12;
+        steerTo(a, tx, tz);
+        moveAgent(a, dt, 2.4);
+      } else {
+        // prowl: slow wander near home
+        a.timer -= dt;
+        if (a.timer <= 0) { a.timer = 4 + Math.random() * 6; a.desiredHeading = Math.random() * TAU; }
+        if (Math.hypot(a.x - a.homeX, a.z - a.homeZ) > 120) steerTo(a, a.homeX, a.homeZ);
+        moveAgent(a, dt, 1.1);
+      }
+      // prowl: slow wander near home
+      a.timer -= dt;
+      if (a.timer <= 0) { a.timer = 4 + Math.random() * 6; a.desiredHeading = Math.random() * TAU; }
+      if (Math.hypot(a.x - a.homeX, a.z - a.homeZ) > 120) steerTo(a, a.homeX, a.homeZ);
+      moveAgent(a, dt, 1.1);
+    } else {
+      // night raid: pick the nearest sheep/goat and stalk it
+      if (a.state !== 'stalk') {
+        let prey = null, pd = 70;
+        for (const o of animals) {
+          if (o.kind !== 'sheep' && o.kind !== 'goat') continue;
+          const d = Math.hypot(a.x - o.x, a.z - o.z);
+          if (d < pd) { pd = d; prey = o; }
+        }
+        if (prey) { a.state = 'stalk'; a.timer = 6; a.tx = prey.x; a.tz = prey.z; }
+      }
+      if (a.state === 'stalk') {
+        a.timer -= dt;
+        steerTo(a, a.tx, a.tz);
+        moveAgent(a, dt, pd0(a) < 3 ? 3.6 : 2.0);
+        if (a.timer <= 0) { a.state = 'prowl'; a.timer = 5; }
+      } else {
+        a.timer -= dt;
+        if (a.timer <= 0) { a.timer = 5; a.desiredHeading = Math.random() * TAU; }
+        moveAgent(a, dt, 1.2);
+      }
+    }
+  }
+  function pd0(a) { return Math.hypot(a.x - a.tx, a.z - a.tz); }
+
+  // ------------------------------------------------------------ v6 husky AI
+  // Companion dog: trots after the player (stops 2.5 m away), wanders a
+  // little when they idle, flees wolves with the player.
+  function updateHusky(a, dt, px, pz, playerSpeed) {
+    const dPlayer = Math.hypot(a.x - px, a.z - pz);
+    // flee wolves alongside the player
+    if (a.state !== 'flee') {
+      for (const o of animals) {
+        if (o.kind !== 'wolf') continue;
+        if (Math.hypot(a.x - o.x, a.z - o.z) < 12) {
+          a.state = 'flee'; a.timer = 4;
+          a.desiredHeading = Math.atan2(a.x - o.x, a.z - o.z);
+          break;
+        }
+      }
+    }
+    if (a.state === 'flee') {
+      a.timer -= dt;
+      if (a.timer <= 0) a.state = 'follow';
+      moveAgent(a, dt, 5.5);
+      return;
+    }
+    // follow the player
+    a.state = 'follow';
+    if (dPlayer > 3.2) {
+      steerTo(a, px, pz);
+      moveAgent(a, dt, dPlayer > 10 ? 4.6 : 2.6);   // sprint if left behind
+    } else {
+      // idle sniff: slow random turns in place
+      a.timer -= dt;
+      if (a.timer <= 0) { a.timer = 2 + Math.random() * 3; a.desiredHeading = Math.random() * TAU; }
+      moveAgent(a, dt, dPlayer > 4 ? 0.8 : 0);
+    }
   }
 
   // ---------------------------------------------------------------- wolf AI
@@ -591,6 +794,34 @@ function createRegistry(assets, bus, audio, vfx) {
   // ----------------------------------------------------------- presentation
   function presentAgent(a, dt) {
     const y = World.groundHeight(a.x, a.z);
+
+    // v6: skinned species — real animation clips instead of procedural bob.
+    // Map agent state -> clip, crossfade via effective weights.
+    if (a.mixer) {
+      a.mixer.update(Math.min(dt, 0.05));
+      const want = (a.state === 'flee' || a.animSpeed > 4.5) ? 'gallop'
+        : a.animSpeed > 0.3 ? 'walk'
+        : a.state === 'graze' ? 'eat'
+        : 'idle';
+      if (want !== a.animKey && a.clips[want]) {
+        const from = a.clips[a.animKey], to = a.clips[want];
+        a.animKey = want;
+        // instant weight swap is fine at these clip lengths; a 0.15 s fade
+        // reads smoother — approximate by scheduling both weights
+        if (from) from.setEffectiveWeight(0);
+        to.setEffectiveWeight(1);
+        to.reset();
+        to.play();
+        try { to.time = to.getClip().duration * 0.2; } catch (err) {}
+      }
+      a.obj3d.position.set(a.x, y, a.z);
+      a.obj3d.rotation.y = a.heading;
+      // facing: Quaternius animals are authored facing +Z like our others
+      a.obj3d.rotation.x = 0;
+      a.obj3d.rotation.z = 0;
+      return;
+    }
+
     const bobHz = 5 + clamp(a.animSpeed, 0, 4) * 0.5;   // ~5-7, speed scaled
     const bob = a.animSpeed > 0.05
       ? Math.abs(Math.sin(tNow * bobHz + a.bobPhase)) * 0.05 *
@@ -674,6 +905,12 @@ function createRegistry(assets, bus, audio, vfx) {
     for (const a of animals) {
       if (a.kind === 'wolf') {
         updateWolf(a, dt, playerPos.x, playerPos.z, playerSpeed, phase, playerHurt);
+      } else if (a.kind === 'deer') {
+        updateDeer(a, dt, playerPos.x, playerPos.z, playerSpeed, phase);
+      } else if (a.kind === 'fox') {
+        updateFox(a, dt, playerPos.x, playerPos.z, playerSpeed, phase);
+      } else if (a.kind === 'husky') {
+        updateHusky(a, dt, playerPos.x, playerPos.z, playerSpeed);
       } else {
         updateFriendly(a, dt, playerPos.x, playerPos.z, playerSpeed, phase);
       }
