@@ -106,6 +106,7 @@ PUBLICS = {
     'body.js': ['createRigidBody'],
     'character.js': ['createCharacterController'],
     'humanoid-rig.js': ['createHumanoidRig'],
+    'glb-character.js': ['createGLBCharacter'],
     'projectiles.js': ['createProjectiles'],
     'props.js': ['createProps'],
     'game.js': ['createGame'],
@@ -154,6 +155,7 @@ embed_keys = [
     ('sheep', GLBS / 'sheep.glb'),
     ('wolf', GLBS / 'wolf.glb'),
     ('chinar', GLBS / 'chinar.glb'),
+    ('hero', Path('/home/z/my-project/re/game3/assets/tmp/Soldier.glb')),
 ]
 embed = 'const EMBED = {\n'
 for key, p in embed_keys:
@@ -215,6 +217,7 @@ js_parts = [
     convert_src(read(G3 / 'systems/projectiles.js'), 'projectiles.js'),
     '/* ---- entities + props ---- */',
     convert_src(read(G3 / 'entities/humanoid-rig.js'), 'humanoid-rig.js'),
+    convert_src(read(G3 / 'entities/glb-character.js'), 'glb-character.js'),
     convert_src(read(G3 / 'entities/registry.js'), 'registry.js'),
     convert_src(read(G3 / 'entities/player.js'), 'player.js'),
     convert_src(read(G3 / 'props/props.js'), 'props.js'),

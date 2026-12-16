@@ -80,6 +80,7 @@ function createGame(opts) {
   assets.ready.then(() => {
     terrain.bindTextures && terrain.bindTextures(assets.tex);
     grass.bindTextures && grass.bindTextures(assets.tex);
+    props.bindTextures && props.bindTextures(assets.tex);
   });
 
   const props = createProps(assets, bus, audio);

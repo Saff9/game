@@ -27,6 +27,7 @@
 
 // True world-metre heights for the embedded GLB sculpts (CONTRACTS.md).
 const ASSET_TARGET_HEIGHTS = {
+  hero: 1.78,        // v4.2 skinned animated character (Soldier rig)
   aryan: 1.78,
   ruksana: 1.72,
   cow: 1.40,
@@ -172,6 +173,22 @@ function createAssets(renderer) {
     return infos[name] || null;
   }
 
+  // v4.2: skinned character. Deep-cloning a SkinnedMesh without
+  // SkeletonUtils leaves the skeleton bound to the ORIGINAL mesh, so the
+  // safe approach for the single-instance hero is to hand out the original
+  // scene itself (the player re-parents it; nothing else spawns 'hero').
+  function spawnGLBCharacter() {
+    const entry = glb['hero'];
+    if (!entry || !entry.scene) return null;
+    return entry.scene;
+  }
+
+  // the shared AnimationClips for the hero (clone-independent)
+  function characterAnimations() {
+    const entry = glb['hero'];
+    return entry && entry.animations ? entry.animations : [];
+  }
+
   // The horse is unique: game.js builds it from the real equus mesh via
   // createModel + the wasm pipeline, then registers the Group here so the
   // rest of the game can reach it through the same registry.
@@ -196,6 +213,8 @@ function createAssets(renderer) {
     get progress() { return progress; },
     spawn,
     info,
+    spawnGLBCharacter,
+    characterAnimations,
     registerHorse,
     toGLBBuffer,
   };

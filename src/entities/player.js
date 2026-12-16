@@ -121,14 +121,27 @@ function createPlayer(opts) {
       modelHolder.remove(modelHolder.children[0]);   // clone shares geo/mat
     }
     let fresh = null;
-    if (typeof createHumanoidRig === 'function') {
+    // v4.2: prefer the real skinned GLB character (Soldier rig), then the
+    // procedural box rig, then the old unrigged GLB statue. (The previous
+    // `else` here OVERWROTE fresh with the statue even when the skinned
+    // adapter had succeeded — the Soldier never attached.)
+    if (typeof createGLBCharacter === 'function' && assets && assets.spawnGLBCharacter
+        && assets.characterAnimations && assets.characterAnimations().length) {
+      try {
+        charRig = createGLBCharacter({ assets, onFootstep: footstep });
+        if (charRig.hasModel) fresh = charRig.group;
+        else charRig = null;             // hero GLB not decoded yet
+      } catch (err) { charRig = null; fresh = null; }
+    }
+    if (!charRig && typeof createHumanoidRig === 'function') {
       charRig = createHumanoidRig({
         palette: RIG_PALETTES[name] || RIG_PALETTES.aryan,
         female: name === 'ruksana',
         onFootstep: footstep,
       });
       fresh = charRig.group;
-    } else {
+    }
+    if (!fresh) {
       try {
         fresh = assets && typeof assets.spawn === 'function'
           ? assets.spawn(name)
@@ -169,6 +182,16 @@ function createPlayer(opts) {
   // v4: spawn the articulated character now (needs torch to exist so it
   // can parent it into the rig's left hand).
   buildCharacter(charName);
+
+  // v4.2: GLBs decode async AFTER createPlayer returns — the first
+  // buildCharacter saw an empty asset store and fell back to the box rig.
+  // Rebuild the moment the hero GLB is ready.
+  if (assets && assets.ready && assets.spawnGLBCharacter) {
+    Promise.resolve(assets.ready).then(() => {
+      if (charRig && charRig.isGLB && charRig.hasModel) return;   // already upgraded
+      buildCharacter(charName);
+    }).catch(() => {});
+  }
 
   // ------------------------------------------------------- blob shadows
   function makeBlob(scale, fallbackOpacity) {

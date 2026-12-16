@@ -68,6 +68,25 @@ function createProps(assets, bus, audio) {
   const hayMat = lam({ map: T.hay || null });
   const deadMat = lam({ map: T.bark || null, color: 0x8a7d6a });
 
+  // v4.2: the world textures decode async AFTER createProps returns, so
+  // materials captured `map: null` and every tree/rock rendered flat white.
+  // bindTextures() re-assigns the maps the moment assets.ready resolves.
+  const MAT_TEX = [
+    [trunkMat, 'bark'], [oakLeafMat, 'leaves'], [birchLeafMat, 'leaves2'],
+    [pineMat, 'conifer'], [appleMat, 'apple'], [plasterMat, 'plaster'],
+    [roofMat, 'roof'], [woodMat, 'wood'], [stoneMat, 'stone'],
+    [hayMat, 'hay'], [deadMat, 'bark'],
+  ];
+  function bindTextures(TX) {
+    for (const [m, k] of MAT_TEX) {
+      if (TX[k] && m.map !== TX[k]) {
+        m.map = TX[k];
+        m.needsUpdate = true;   // adding a map later needs a shader recompile
+      }
+    }
+  }
+  bindTextures(T);
+
   // ---------------------------------------------------------------- geometries
   // oak trunk + branches merged (v2)
   const oakTrunkGeo = (() => {
@@ -1006,6 +1025,7 @@ function createProps(assets, bus, audio) {
   return {
     group,
     update,
+    bindTextures,
     appleSpots,
     removeApple,
     campfires: campfireList,

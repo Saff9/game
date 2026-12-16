@@ -1,5 +1,22 @@
 # Valleybound
 
+## Valleybound v4.2 — real character + fixed trees
+
+- **Real animated character**: replaced the procedural box rig with the
+  skinned Soldier GLB (three.js demo asset, Mixamo rig) — AnimationMixer
+  cross-fades its own Idle/Walk/Run clips, speed-synced timeScale, footstep
+  events, crouch hips-sink, ride lean. Adapter in
+  `src/entities/glb-character.js` is API-compatible with the old rig.
+- **White trees fixed**: prop materials captured `map: null` while the
+  world textures were still decoding async — every tree/rock/hut rendered
+  flat white. Materials now late-bind via `props.bindTextures()` when
+  `assets.ready` resolves.
+- **Hero attach bug fixed**: `buildCharacter`'s fallback branch overwrote
+  the skinned model with the old GLB statue; control flow now prefers
+  skinned > box rig > statue.
+- GLB embedded as base64 `hero` key (~2.9 MB), height-normalized to 1.78 m,
+  single-instance original-scene spawn (no skeleton-clone issues).
+
 ## Valleybound v4.1 — brightness & clarity fixes
 
 - **Black-ground bug fixed**: the 13 world textures decode async after
