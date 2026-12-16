@@ -93,6 +93,14 @@ function createInteract(bus, assets, input) {
     }
 
     // ---- priority list: first match wins
+    // v5: when the gather system has a harvestable in range (or build mode
+    // is on), suppress our prompt so E reaches the swing/placement.
+    const suppressed = !!ctx.suppressPrompt;
+    if (suppressed) {
+      prompt = '';
+      current = null;
+      return;
+    }
     if (mounted) {
       prompt = 'Press E to dismount';
       current = {

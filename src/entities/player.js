@@ -52,6 +52,7 @@ function createPlayer(opts) {
   const survival = o.survival || null;
   const audio = o.audio || {};
   const vfx = o.vfx || {};
+  const wildlife = o.wildlife || null;       // v5: whistle calls wild horses
   const startCharacter = o.character === 'ruksana' ? 'ruksana' : 'aryan';
 
   // ------------------------------------------------------------- helpers
@@ -331,7 +332,9 @@ function createPlayer(opts) {
           try { gait = animator.getState().gait || gait; } catch (err) { /* keep */ }
         }
         const strength = gait === 'canter' ? 1.0 : gait === 'trot' ? 0.85 : 0.55;
-        if (typeof audio.hoof === 'function') {
+        if (audio.S && audio.S('hoof', strength, surface, horse.gait)) {
+          // sample layer drives the loop; per-contact dust still runs below
+        } else if (typeof audio.hoof === 'function') {
           audio.hoof(strength * clamp(horse.speed / 6, 0.4, 1.1), surface);
         }
         const canterDust = horse.gait === 'canter' && horse.speed > 4;
@@ -380,6 +383,9 @@ function createPlayer(opts) {
     } else {
       horse.speed = lerp(horse.speed, 0, 1 - Math.exp(-dt * 3));
       setGait(horse.speed > 0.4 ? 'walk' : 'idle');
+      if (horse.speed < 0.3 && audio.S) {
+        audio.S('hoofsStop');                  // v5: stop the sample hoof loop
+      }
       if (horse.speed < 0.3) {                 // idle graze: rare hoof stamp
         horse.stampT -= dt;
         if (horse.stampT <= 0) {
@@ -412,6 +418,12 @@ function createPlayer(opts) {
   // ------------------------------------------------------------ whistle
   function whistle() {
     if (state.mounted) return false;           // can't whistle from the saddle
+    // v5: the same whistle calls the nearest WILD horse over (tame bait)
+    try {
+      if (wildlife && typeof wildlife.callHorse === 'function') {
+        wildlife.callHorse({ x: state.x, z: state.z });
+      }
+    } catch (err) { /* wildlife not wired in some tests */ }
     horse.follow = true;
     if (typeof audio.whinny === 'function') audio.whinny();
     return true;
@@ -815,6 +827,17 @@ function createPlayer(opts) {
     state: state,
     setAim: (t) => { aimT = clamp(num(t), 0, 1); },
     physState: () => (controller ? { ...controller.state } : null),
+    teleport: (x, z) => {
+      const gy = World.groundHeight(x, z);
+      state.x = x; state.z = z; state.y = 0;
+      pos.set(x, gy, z);
+      if (controller) controller.reset(new THREE.Vector3(x, gy, z));
+    },
+    // v5: build pieces register as physics colliders through the controller
+    addCollider: (center, radius) => (controller && controller.addCollider
+      ? controller.addCollider(center, radius) : null),
+    removeCollider: (id) => (controller && controller.removeCollider
+      ? controller.removeCollider(id) : false),
     rigState: () => (charRig ? { state: rigStateName, phase: charRig.phase } : null),
     get charRig() { return charRig; },
     pos: pos,

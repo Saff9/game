@@ -53,7 +53,10 @@ function createAudio() {
   }
 
   // ---- hoof: bandpassed noise burst + low thump
+  // v5: if the caller marked this a PLAYER FOOTSTEP (gait omitted), the
+  // sample layer serves it first; the synth runs as fallback.
   function hoof(strength, surface /* 0 grass, 1 dirt */) {
+    if (S('step', strength, surface)) return;
     if (!ctx || state.muted || !Number.isFinite(strength)) return;
     if (!Number.isFinite(surface)) surface = 0;
     const t = ctx.currentTime;
@@ -142,6 +145,9 @@ function createAudio() {
     }
   }
   function startBirds() {
+    // v5: real birdsong loop replaces the synth chirp scheduler (gain
+    // still follows state.birds / mute via setBirds)
+    if (S('birds', true, 0.24)) return;
     const schedule = () => {
       if (!state.muted && state.birds && Math.random() < 0.65) chirp();
       birdTimer = setTimeout(schedule, 2500 + Math.random() * 6000);
@@ -157,6 +163,7 @@ function createAudio() {
 
   // ---- whinny: FM neigh, ~1.1 s
   function whinny() {
+    if (S('neigh')) return;
     if (!ctx || state.muted) return;
     const t = ctx.currentTime;
     const carrier = ctx.createOscillator();
@@ -288,6 +295,7 @@ function createAudio() {
   // ---- wolf growl: low sawtooth 70->55 Hz, lowpass sweep 300->120, 1.2 s,
   // slight 6 Hz tremolo — ominous
   function wolfGrowl(vol = 0.6) {
+    if (S('wolfGrowl', vol)) return;
     if (!ctx || state.muted || !Number.isFinite(vol)) return;
     const t = ctx.currentTime;
     const osc = ctx.createOscillator();
@@ -367,6 +375,7 @@ function createAudio() {
     }
   }
   function cricketsStart() {
+    if (S('crickets', true, 0.5)) { cricketLoop = 'sample'; return; }
     if (!ctx || cricketTimer !== null) return;
     cricketGain = ctx.createGain();
     cricketGain.gain.value = 0.8;
@@ -378,6 +387,7 @@ function createAudio() {
     cricketTimer = setTimeout(tick, 100);
   }
   function cricketsStop() {
+    if (cricketLoop === 'sample') { S('crickets', false); cricketLoop = null; return; }
     if (cricketTimer !== null) { clearTimeout(cricketTimer); cricketTimer = null; }
     if (cricketGain) { try { cricketGain.disconnect(); } catch {} cricketGain = null; }
   }
@@ -385,6 +395,7 @@ function createAudio() {
   // ---- owl: two soft sine hoots 340->290 Hz, 0.25 s each, 0.4 s apart,
   // lowpassed
   function owl(vol = 0.5) {
+    if (S('owl', vol)) return;
     if (!ctx || state.muted || !Number.isFinite(vol)) return;
     const t = ctx.currentTime;
     for (let i = 0; i < 2; i++) {
@@ -433,6 +444,7 @@ function createAudio() {
   // ---- drink: bubbly — 3 sine blips 300->500 Hz up-glide 60 ms + a
   // lowpassed noise lap
   function drinkSound() {
+    if (S('drink')) return;
     if (!ctx || state.muted) return;
     const t = ctx.currentTime;
     for (let i = 0; i < 3; i++) {
@@ -552,6 +564,7 @@ function createAudio() {
   // pops (2 kHz HP, 15-40 ms, every 0.1-0.5 s) while active; start/stop
   // idempotent like crickets
   let fireTimer = null, fireGain = null;
+  let cricketLoop = null;
   function firePop() {
     const t = ctx.currentTime;
     const dur = 0.015 + Math.random() * 0.025;
@@ -569,6 +582,7 @@ function createAudio() {
     src.stop(t + dur + 0.01);
   }
   function campfireStart(vol = 0.5) {
+    if (S('fire', true, vol)) { fireTimer = 'sample'; return; }
     if (!ctx || fireTimer !== null) return;
     if (!Number.isFinite(vol)) vol = 0.5;
     fireGain = ctx.createGain();
@@ -581,6 +595,7 @@ function createAudio() {
     fireTimer = setTimeout(tick, 80);
   }
   function campfireStop() {
+    if (fireTimer === 'sample') { S('fire', false); fireTimer = null; return; }
     if (fireTimer !== null) { clearTimeout(fireTimer); fireTimer = null; }
     if (fireGain) { try { fireGain.disconnect(); } catch {} fireGain = null; }
   }
@@ -611,8 +626,21 @@ function createAudio() {
     if (master) master.gain.setTargetAtTime(m ? 0 : 0.9, ctx.currentTime, 0.05);
   }
 
+  // v5: hand the shared AudioContext to the sample layer (sfx.js decodes
+  // the embedded WAVs through it, so one context, one destination).
+  function _ctx() { return ctx; }
+  // v5: sample layer hook — game.js assigns createSfx(this) after boot.
+  let sfxLayer = null;
+  function attachSfx(s) { sfxLayer = s; }
+  function S(name, ...args) {
+    if (sfxLayer && typeof sfxLayer[name] === 'function' &&
+        sfxLayer[name].apply(sfxLayer, args) === true) return true;
+    return false;
+  }
+
   return {
     ensure, resume,
+    _ctx, attachSfx, S,
     hoof, setWind, whinny, chime, fanfare, whoosh, setMuted,
     birdCall, bleat,
     setBirds: (b) => { state.birds = b; },

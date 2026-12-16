@@ -28,6 +28,9 @@ function createGame(opts) {
 
   const bus = createBus();
   const audio = createAudio();
+  // v5: real recorded SFX layer (embedded WAVs) with synth fallback.
+  const sfx = createSfx(audio);
+  audio.attachSfx(sfx);
 
   // assets: GLBs + world textures (EMBED global holds the base64)
   const assets = createAssets(renderer);
@@ -88,13 +91,32 @@ function createGame(opts) {
 
   const grass = createGrass(assets.tex, scene);
 
+  // v5: wild horses — each a fresh createModel() from the embedded equus.bin
+  // (own skeleton; no clone skinning bugs). EMBED.equus is the same binary
+  // main.js used for the player's mount.
+  // v5: gather + build system
+  const gather = createGather({ props, input, audio, vfx, bus, scene });
+  scene.add(gather.group);
+
+  const wildlife = createWildlife(assets, bus, audio, vfx);
+  wildlife.setHorseFactory(() => {
+    try {
+      const bytes = toGLBBuffer('equus');
+      const m = createModel(bytes.buffer ? bytes.buffer : bytes);
+      return { mesh: m.rig.mesh, animator: createHorseAnimator(m.rig) };
+    } catch (e) { return null; }
+  }, horseMaterial);
+  scene.add(wildlife.group);
+
   const player = createPlayer({
     model, horseMaterial, pipeline, camera, assets, bus, input,
-    survival, audio, vfx, character,
+    survival, audio, vfx, character, wildlife,
   });
   scene.add(player.group);
 
-  const hud = createHUD({ bus, survival, clock, interact, player, assets });
+  // v5: gather needs the player's collider API (created after gather)
+  gather.setPlayer(player);
+  const hud = createHUD({ bus, survival, clock, interact, player, assets, gather });
 
   // ------------------------------------------------------------- bus wiring
   bus.on('apple:collected', () => {
@@ -173,6 +195,7 @@ function createGame(opts) {
   // ------------------------------------------------------------------ start
   function start() {
     audio.ensure();
+    sfx.decodeAll();
     bus.emit('run:start', { character });
     running = true;
     hud.hideTitle();
@@ -216,6 +239,14 @@ function createGame(opts) {
     props.update(p.x, p.z, t, phase);
     grass.update(p.x, p.z, t);
     registry.update(dt, t, p, player.state.speed, timeOfDay, phase, survival.state.hp < 40);
+    // v5: wild horses — wolvesNear from the registry's live agents
+    const wolvesNear = [];
+    for (const a of registry.animals) {
+      if (a.kind === 'wolf' && Math.hypot(a.x - p.x, a.z - p.z) < 60) {
+        wolvesNear.push({ x: a.x, z: a.z });
+      }
+    }
+    wildlife.update(dt, t, p, player.state.speed, phase, wolvesNear);
 
     // 5. night fireflies follow the player
     vfx.updateFireflies(t, p.x, p.z, phase);
@@ -239,13 +270,29 @@ function createGame(opts) {
     interactCtx.thirst = survival.state.thirst;
     interactCtx.timeOfDay = timeOfDay;
     interactCtx.phase = phase;
+    // v5: gathering/building context runs FIRST — when a harvestable is in
+    // range or build mode is on, its prompt overrides the generic one.
+    gather.update(dt, p, player.state.heading, phase);
+    interactCtx.suppressPrompt = !!(gather.hasTarget || gather.buildMode);
     interact.update(dt, interactCtx);
 
-    // 7. action key (E): interact module decides
+    // 7. action key (E): gather/build wins when active, else interact
     if (input.state.actionEdge) {
-      const res = interact.action();
-      if (res) applyInteraction(res, apple);
+      const gPrompt = gather.prompt;
+      const gatherActive = gather.buildMode || gPrompt.indexOf('chop') >= 0 ||
+        gPrompt.indexOf('mine') >= 0 || gPrompt.indexOf('break') >= 0;
+      let handled = false;
+      if (gatherActive) {
+        handled = gather.action(p, player.state.heading);
+      }
+      if (!handled) {
+        const res = interact.action();
+        if (res) applyInteraction(res, apple);
+      }
     }
+    // v5: B toggles build mode; Q cycles the build piece
+    if (input.state.buildEdge) gather.toggleBuild();
+    if (input.state.cycleEdge) gather.cycle(1);
 
     // 8. survival
     const ctx = player.survivalCtx;
@@ -274,6 +321,10 @@ function createGame(opts) {
     audio.setWind(clamp(player.state.speed / 6.4, 0, 1));
     if (phase === 'day' && Math.random() < dt * 0.12) audio.birdCall(0.2);
     if (phase === 'night' && Math.random() < dt * 0.05) audio.owl();
+    // v5: distant wolf howls at night (sample layer, quiet)
+    if (phase === 'night' && Math.random() < dt * 0.02) {
+      audio.S && audio.S('wolfHowl', 0.25);
+    }
 
     // 11.5 v4: stone throwing (RMB) — charge while held, release to throw
     if (projectiles) {
@@ -376,7 +427,11 @@ function createGame(opts) {
       running: running,
     }),
     // debug hooks for verification
-    place: (x, z) => { player.state.x = x; player.state.z = z; },
+    place: (x, z) => {
+      player.state.x = x; player.state.z = z;
+      player.pos.set(x, 0, z);
+      player.teleport && player.teleport(x, z);
+    },
     giveApples: (n) => player.addApples(n || 3),
     forcePhase: (ph) => {
       const targets = { dawn: 0.24, day: 0.5, dusk: 0.74, night: 0.02 };
@@ -389,6 +444,9 @@ function createGame(opts) {
     toggleRun: (v) => { running = v === undefined ? !running : v; },
     camPos: () => camera.position.toArray().map((n) => Math.round(n * 10) / 10),
   };
+  game.sfx = sfx;                // v5 debug/probe surface
+  game.gather = gather;          // v5 debug/probe surface
+  game.wildlife = wildlife;      // v5 debug/probe surface
   window.__game = game;
   return game;
 }

@@ -114,10 +114,11 @@ body.touch #vb-stats .track { width: 90px; }
     '</div>' +
     '<div id="vb-clock" class="panel"><div class="time">07:42</div><div class="day"></div></div>' +
     '<div id="vb-apples" class="panel">' + APPLE_SVG + '<span>0</span></div>' +
+    '<div id="vb-res" class="panel" style="top: calc(max(10px, env(safe-area-inset-top)) + 124px);"><span style="color:#c9a36a;font-weight:700">WOOD</span><span id="vb-wood">0</span><span style="color:#9aa4ad;font-weight:700;margin-left:8px">STONE</span><span id="vb-stone">0</span></div>' +
     '<div id="vb-minimap"><canvas width="148" height="148"></canvas></div>' +
     '<div id="vb-prompt" class="panel"><kbd>E</kbd><span></span></div>' +
     '<div id="vb-gait" class="panel">Walk</div>' +
-    '<div id="vb-hint">WASD move · E action · F torch · H whistle · C camera · M map</div>' +
+    '<div id="vb-hint">WASD move · E action/chop · B build · Q next piece · F torch · H whistle · C camera · M map</div>' +
     '<div id="vb-vignette"></div>' +
     '<div id="vb-toast"></div>' +
     '<div id="vb-map"><div class="paper"><canvas width="700" height="700"></canvas><div class="tip">M / Esc — close map</div></div></div>' +
@@ -286,6 +287,14 @@ body.touch #vb-stats .track { width: 90px; }
       const n = p.apples !== undefined ? p.apples : (p.appleCount !== undefined ? p.appleCount : null);
       const span = n !== null ? q1(els.apples, 'span') : null;
       if (span) txt(span, String(num(n)));
+    }
+    // -- v5 resources (gather.inventory)
+    if (o.gather) {
+      const inv = o.gather.inventory || { wood: 0, stone: 0 };
+      const wEl = document.getElementById('vb-wood');
+      const sEl = document.getElementById('vb-stone');
+      if (wEl) txt(wEl, String(num(inv.wood)));
+      if (sEl) txt(sEl, String(num(inv.stone)));
     }
     // -- prompt (interact.prompt may be a getter; strip "Press E to")
     if (o.interact) {

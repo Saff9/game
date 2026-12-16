@@ -223,6 +223,18 @@ function createProps(assets, bus, audio) {
   const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), E = new THREE.Euler(),
     P = new THREE.Vector3(), S = new THREE.Vector3();
 
+  // v5 harvestables: every placed tree/rock instance is queryable for the
+  // gather system. Records survive the per-cell pool refill (keyed by
+  // world position, hp persists across refills until fully harvested).
+  const harvestables = new Map();    // key 'x,z' -> {kind, x, z, idx, hp, key}
+  const HARVEST_KIND = {
+    oakTrunk: 'tree', oakBall: 'tree', oakCard: 'tree',
+    pineTrunk: 'tree', pineCone: 'tree',
+    birchTrunk: 'tree', birchCard: 'tree',
+    greatTrunk: 'tree', greatCard: 'tree',
+    deadTrunk: 'deadwood', rock: 'rock',
+  };
+
   function place(pool, x, y, z, ry, s, tilt) {
     const list = pools[pool];
     if (list.count >= list.instanceMatrix.count) {
@@ -233,7 +245,81 @@ function createProps(assets, bus, audio) {
     Q.setFromEuler(E);
     M.compose(P.set(x, y, z), Q, S.set(s, s * (0.9 + ((Math.abs(x * 13 + z * 7) | 0) % 10) / 25), s));
     list.setMatrixAt(list.count++, M);
+    // v5: trunk pools register the harvestable (leaf pools skip — the
+    // trunk record owns the whole tree; rocks register as rock)
+    const hk = HARVEST_KIND[pool];
+    if (hk && (pool.indexOf('Trunk') >= 0 || pool === 'rock')) {
+      const key = Math.round(x) + ',' + Math.round(z);
+      let rec = harvestables.get(key);
+      if (!rec) {
+        rec = { kind: hk, x, z, hp: hk === 'rock' ? 3 : hk === 'deadwood' ? 2 : 3,
+                gone: false, pool, idx: list.count - 1, key, ry, s };
+        harvestables.set(key, rec);
+      } else {
+        rec.pool = pool;
+        rec.idx = list.count - 1;     // instance moved after a refill
+        if (rec.gone) {               // re-hide after the pool refill
+          M.makeScale(0, 0, 0);
+          M.setPosition(rec.x, -50, rec.z);
+          list.setMatrixAt(rec.idx, M);
+          list.instanceMatrix.needsUpdate = true;
+        }
+      }
+    }
     return true;
+  }
+
+  // v5 API: nearest harvestable within r of pos
+  function nearestHarvestable(pos, r) {
+    let best = null, bd = r == null ? Infinity : r;
+    for (const h of harvestables.values()) {
+      if (h.gone) continue;
+      const d = Math.hypot(h.x - pos.x, h.z - pos.z);
+      if (d < bd) { bd = d; best = h; }
+    }
+    return best;
+  }
+
+  // v5 API: one hit. Returns {depleted, kind, remaining} or null.
+  // On depletion the instance is shrunk to zero (visual removal) and the
+  // record marked gone (never respawned until the map re-rolls).
+  function harvest(rec) {
+    if (!rec || rec.gone) return null;
+    rec.hp -= 1;
+    const pool = pools[rec.pool];
+    if (rec.hp <= 0) {
+      rec.gone = true;
+      if (pool && rec.idx < pool.count) {
+        M.makeScale(0, 0, 0);
+        M.setPosition(rec.x, -50, rec.z);
+        pool.setMatrixAt(rec.idx, M);
+        pool.instanceMatrix.needsUpdate = true;
+        // also hide leaf instances sharing the same trunk record key
+        for (const lp of [rec.pool.replace('Trunk', 'Ball'),
+                          rec.pool.replace('Trunk', 'Card'),
+                          rec.pool.replace('Trunk', 'Cone')]) {
+          const leafPool = pools[lp];
+          // leaf instances are placed right after their trunk; find by pos
+          if (leafPool) hideLeafAt(leafPool, rec.x, rec.z);
+        }
+      }
+      return { depleted: true, kind: rec.kind, remaining: 0 };
+    }
+    return { depleted: false, kind: rec.kind, remaining: rec.hp };
+  }
+
+  function hideLeafAt(pool, x, z) {
+    for (let i = 0; i < pool.count; i++) {
+      pool.getMatrixAt(i, M);
+      if (Math.abs(M.elements[12] - x) < 0.6 && Math.abs(M.elements[14] - z) < 0.6) {
+        M.makeScale(0, 0, 0);
+        M.setPosition(x, -50, z);
+        pool.setMatrixAt(i, M);
+        pool.instanceMatrix.needsUpdate = true;
+        return true;
+      }
+    }
+    return false;
   }
 
   // The apple-card pool is filled per stream pass from a static list of
@@ -1026,6 +1112,8 @@ function createProps(assets, bus, audio) {
     group,
     update,
     bindTextures,
+    nearestHarvestable,
+    harvest,
     appleSpots,
     removeApple,
     campfires: campfireList,

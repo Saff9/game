@@ -1,5 +1,32 @@
 # Valleybound
 
+## Valleybound v5.0 — living valley: sound, herds, gathering & building
+
+- **Character facing fixed**: the Soldier GLB is authored facing -Z (same
+  as the old box rig); the accidental PI flip is gone — the character now
+  runs in the direction you press (visor-forward dot 1.0).
+- **Real recorded sound effects**: 17 embedded WAV samples (footsteps on
+  grass, horse gallop/walk loops, neigh, snort, forest birds loop, wood
+  chop, stone mine, build hammer, wolf growl + howl, night crickets loop,
+  owl, campfire loop, drink, UI unlock) layered over the synth fallback
+  (`src/systems/sfx.js`) — every existing call site keeps working.
+- **Wild horses**: up to 8 real Equus-mesh horses (own skeletons, built
+  from the embedded equus.bin) graze/wander the meadows, flee galloping
+  players and wolves at 7.2 m/s, and answer your whistle (H) within 100 m
+  (`src/entities/wildlife.js`). A proximity guarantee keeps at least one
+  in whistle range.
+- **Gathering**: hold E near trees/rocks to chop/mine (3 swings to
+  deplete) — wood and stone stack in the new HUD counters. Harvested
+  instances hide and never respawn (persist across cell refills).
+- **Building**: B toggles build mode, Q cycles foundation / wall / fence /
+  campfire / torch post. Green/red ghost preview ahead of the player,
+  grid-snapped; E places it (costs materials). Walls/fences/torch posts
+  register real physics colliders; campfires and torch posts emit
+  flickering light at night.
+- **Wolves**: dens still spawn packs; wolves wake, chase and circle
+  (verified live), now with sampled growls + nightly distant howls.
+- **Whistle**: H now also calls the nearest wild horse over.
+
 ## Valleybound v4.2 — real character + fixed trees
 
 - **Real animated character**: replaced the procedural box rig with the

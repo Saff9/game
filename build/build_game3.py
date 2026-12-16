@@ -106,7 +106,10 @@ PUBLICS = {
     'body.js': ['createRigidBody'],
     'character.js': ['createCharacterController'],
     'humanoid-rig.js': ['createHumanoidRig'],
+    'sfx.js': ['createSfx'],
+    'gather.js': ['createGather'],
     'glb-character.js': ['createGLBCharacter'],
+    'wildlife.js': ['createWildlife'],
     'projectiles.js': ['createProjectiles'],
     'props.js': ['createProps'],
     'game.js': ['createGame'],
@@ -156,7 +159,12 @@ embed_keys = [
     ('wolf', GLBS / 'wolf.glb'),
     ('chinar', GLBS / 'chinar.glb'),
     ('hero', Path('/home/z/my-project/re/game3/assets/tmp/Soldier.glb')),
-]
+] + [(f'sfx_{n}', Path(f'/home/z/my-project/re/game3/assets/sfx/final/{n}.wav')) for n in [
+    'step_grass_a', 'step_grass_b', 'gallop_dirt', 'walk_dirt', 'neigh',
+    'snort', 'birds_loop', 'chop_wood', 'mine_stone', 'build_hit',
+    'wolf_growl', 'wolf_howl', 'crickets_loop', 'owl', 'fire_loop',
+    'drink', 'ui_unlock',
+]]
 embed = 'const EMBED = {\n'
 for key, p in embed_keys:
     embed += '  %s: "%s",\n' % (key, asset_b64(p))
@@ -208,6 +216,8 @@ js_parts = [
     convert_src(read(G3 / 'systems/sky.js'), 'sky.js'),
     convert_src(read(G3 / 'systems/daynight.js'), 'daynight.js'),
     convert_src(read(G3 / 'systems/audio.js'), 'audio.js'),
+    convert_src(read(G3 / 'systems/sfx.js'), 'sfx.js'),
+    convert_src(read(G3 / 'systems/gather.js'), 'gather.js'),
     convert_src(read(G3 / 'systems/vfx.js'), 'vfx.js'),
     convert_src(read(G3 / 'systems/input.js'), 'input.js'),
     convert_src(read(G3 / 'systems/camera.js'), 'camera.js'),
@@ -218,6 +228,7 @@ js_parts = [
     '/* ---- entities + props ---- */',
     convert_src(read(G3 / 'entities/humanoid-rig.js'), 'humanoid-rig.js'),
     convert_src(read(G3 / 'entities/glb-character.js'), 'glb-character.js'),
+    convert_src(read(G3 / 'entities/wildlife.js'), 'wildlife.js'),
     convert_src(read(G3 / 'entities/registry.js'), 'registry.js'),
     convert_src(read(G3 / 'entities/player.js'), 'player.js'),
     convert_src(read(G3 / 'props/props.js'), 'props.js'),

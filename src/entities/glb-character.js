@@ -78,6 +78,10 @@ function createGLBCharacter(opts) {
       return;
     }
     group.add(model);
+    // Facing: the three.js Soldier GLB is authored facing -Z (the official
+    // demo camera sits at -Z and sees the face) — the same convention as
+    // the old box rig, so NO rotation offset here. An earlier PI flip made
+    // the character run backwards; removed.
 
     // find bones
     model.traverse((n) => {

@@ -34,6 +34,7 @@ function createInput() {
     mount: false, torch: false, map: false,
     // edges — true only on the frame the key went down:
     jumpEdge: false, actionEdge: false, mountEdge: false, torchEdge: false, mapEdge: false,
+    buildEdge: false, cycleEdge: false,
   };
 
   // ---------------------------------------------------------------- setup
@@ -75,6 +76,8 @@ function createInput() {
     }
     else if (k === 'f') { if (down) state.torchEdge = true; state.torch = down; }
     else if (k === 'tab') { if (down) state.mapEdge = true; state.map = down; }
+    else if (k === 'b') { if (down) state.buildEdge = true; }   // v5 build mode
+    else if (k === 'q') { if (down) state.cycleEdge = true; }   // v5 piece cycle
   }
 
   // ---------------------------------------------------------------- DOM
@@ -238,7 +241,7 @@ function createInput() {
       state.look.x = 0; state.look.y = 0;
       state.wheel = 0;
       state.jumpEdge = false; state.actionEdge = false; state.mountEdge = false;
-      state.torchEdge = false; state.mapEdge = false;
+      state.torchEdge = false; state.mapEdge = false; state.buildEdge = false; state.cycleEdge = false;
     },
     dispose() {
       for (const [target, type, fn, opts] of bound) {
