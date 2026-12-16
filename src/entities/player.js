@@ -101,20 +101,48 @@ function createPlayer(opts) {
   charRoot.add(modelHolder);
 
   let charName = startCharacter;
+  let charRig = null;          // v4 articulated rig (replaces the GLB statue)
+
+  // v4 palettes for the jointed rig — the GLB characters are unrigged
+  // statues (0 skins/animations), so real motion comes from the rig.
+  const RIG_PALETTES = {
+    aryan: {
+      skin: 0xc99b76, hair: 0x2a1d12, jacket: 0x9a5a2e,
+      pants: 0x46403a, boots: 0x2e241a,
+    },
+    ruksana: {
+      skin: 0xd9b48f, hair: 0x181009, jacket: 0x8c3548,
+      pants: 0x51422f, boots: 0x352820,
+    },
+  };
+
   function buildCharacter(name) {
     while (modelHolder.children.length) {
       modelHolder.remove(modelHolder.children[0]);   // clone shares geo/mat
     }
     let fresh = null;
-    try {
-      fresh = assets && typeof assets.spawn === 'function'
-        ? assets.spawn(name)
-        : null;
-    } catch (err) { /* keep charRoot empty rather than crash */ }
+    if (typeof createHumanoidRig === 'function') {
+      charRig = createHumanoidRig({
+        palette: RIG_PALETTES[name] || RIG_PALETTES.aryan,
+        female: name === 'ruksana',
+        onFootstep: footstep,
+      });
+      fresh = charRig.group;
+    } else {
+      try {
+        fresh = assets && typeof assets.spawn === 'function'
+          ? assets.spawn(name)
+          : null;
+      } catch (err) { fresh = null; }
+    }
     modelHolder.add(fresh || new THREE.Group());
+    if (charRig && charRig.joints && charRig.joints.handL) {
+      charRig.joints.handL.add(torch);       // torch rides in the left hand
+      torch.position.set(0, -0.04, 0.05);
+      torch.rotation.set(0.15, 0, 0);
+    }
     charName = name;
   }
-  buildCharacter(charName);
 
   // ------------------------------------------------------------ torch (F)
   // Carried in the character's hand area; registry wolves fear it.
@@ -138,6 +166,9 @@ function createPlayer(opts) {
   torch.add(torchFlame);
   torch.visible = false;
   charRoot.add(torch);
+  // v4: spawn the articulated character now (needs torch to exist so it
+  // can parent it into the rig's left hand).
+  buildCharacter(charName);
 
   // ------------------------------------------------------- blob shadows
   function makeBlob(scale, fallbackOpacity) {
@@ -168,6 +199,7 @@ function createPlayer(opts) {
     gait: 'idle',         // 'idle'|'walk'|'trot'|'canter' mounted, 'foot-*' on foot
     torchOn: false,
     apples: 0,
+    vy: 0,                 // v4: vertical velocity (on foot)
   };
   const horse = {
     x: spawnX + 2.4,
@@ -184,6 +216,22 @@ function createPlayer(opts) {
   let bobPhase = 0;       // walk-bob phase (2.4 Hz * speed factor)
   let bobY = 0;
   let mountedJumpY = 0;   // v2 sin(u*PI)*0.55 horse jump offset
+
+  // v4: kinematic physics controller + rig animation plumbing.
+  const controller = typeof createCharacterController === 'function'
+    ? createCharacterController(World, {})
+    : null;
+  if (controller) {
+    controller.reset(new THREE.Vector3(
+      spawnX, World.groundHeight(spawnX, spawnZ), spawnZ));
+  }
+  let aimT = 0;                 // stone-throw aim pose blend (game sets it)
+  let rigStateName = 'idle';
+  function setRigState(name) {
+    if (!charRig || !name || name === rigStateName) return;
+    try { charRig.setState(name); } catch (err) { /* keep last pose */ }
+    rigStateName = name;
+  }
 
   const pos = new THREE.Vector3(spawnX, World.groundHeight(spawnX, spawnZ), spawnZ);
   const horsePos = new THREE.Vector3(horse.x, World.groundHeight(horse.x, horse.z), horse.z);
@@ -208,6 +256,7 @@ function createPlayer(opts) {
     state.torchOn = !!on;
     torch.visible = state.torchOn;
     torchLight.intensity = state.torchOn ? 2.2 : 0;
+    if (charRig) charRig.setTorchArm(on ? 1 : 0);   // v4: raised carry pose
   }
 
   // ------------------------------------------------------------ gait util
@@ -230,6 +279,18 @@ function createPlayer(opts) {
     try { camera.getWorldDirection(tmpDir); } catch (err) { return 0; }
     const yaw = Math.atan2(num(tmpDir.x), num(tmpDir.z));
     return Number.isFinite(yaw) ? yaw : 0;
+  }
+
+  // ------------------------------------------- v4 footstep audio + dust
+  // Fired by the articulated rig at each phase-locked footfall.
+  function footstep() {
+    const surface = World.pathFactor(state.x, state.z) > 0.5 ? 1 : 0;
+    if (typeof audio.hoof === 'function') {
+      audio.hoof(clamp(state.speed / 9, 0.12, 0.35), surface);
+    }
+    if (state.speed > 4.2 && typeof vfx.puffDust === 'function') {
+      vfx.puffDust(state.x, World.groundHeight(state.x, state.z), state.z, 0.15);
+    }
   }
 
   // -------------------------------------------------- hoof audio + dust
@@ -360,6 +421,8 @@ function createPlayer(opts) {
     charRoot.position.set(0, 0, 0);            // seat at the saddle, scale 1
     charRoot.rotation.set(-0.15, 0, 0);        // slight forward lean (sit pose)
     charRoot.scale.set(1, 1, 1);
+    if (charRig) charRig.setRiding(true);      // v4: saddle pose
+    setRigState('ride');
     survivalCtx.mounted = true;
     survivalCtx.jumping = false;
     if (typeof audio.saddleUp === 'function') audio.saddleUp();
@@ -386,6 +449,12 @@ function createPlayer(opts) {
     );
     charRoot.rotation.set(0, horse.heading, 0);
     charRoot.scale.set(1, 1, 1);
+    if (charRig) charRig.setRiding(false);     // v4: back on foot pose
+    setRigState('idle');
+    if (controller) {
+      controller.reset(new THREE.Vector3(
+        state.x, World.groundHeight(state.x, state.z), state.z));
+    }
     survivalCtx.mounted = false;
   }
 
@@ -463,9 +532,33 @@ function createPlayer(opts) {
       state.onGround = horse.jumpT < 0;
       bobY = 0;
     } else {
-      // -------------------------------------------------- on foot
+      // -------------------------------------------------- on foot (v4)
       updateHorseAI(dt);
 
+      if (controller) {
+        // v4 physics: accel/friction, gravity, jump (coyote + buffer),
+        // slope slide, auto-step — physics/character.js.
+        controller.move({
+          moveX: mx, moveZ: mz,
+          run: wantRun, sprint: wantGallop,
+          jump: !!(s && s.jump), jumpEdge: !!(s && s.jumpEdge),
+          crouch: !!(s && s.crouch),
+          yaw: cameraYaw(),
+        }, dt);
+        const cs = controller.state;
+        state.x = controller.body.position.x;
+        state.z = controller.body.position.z;
+        state.y = Math.max(0, controller.body.position.y -
+          World.groundHeight(state.x, state.z));
+        state.heading = cs.heading;
+        state.speed = cs.planarSpeed;
+        state.vy = cs.vy;
+        state.onGround = cs.grounded;
+        state.gait = cs.stateName === 'walk' || cs.stateName === 'crouch'
+          ? 'foot-walk'
+          : cs.stateName === 'idle' ? 'idle' : 'foot-run';
+        charRoot.position.copy(controller.body.position);
+      } else {
       // camera-relative movement: forward = camera look yaw, strafe = right.
       const yaw = cameraYaw();
       const mag = Math.min(1, Math.hypot(mx, mz));
@@ -523,7 +616,30 @@ function createPlayer(opts) {
         bobY *= Math.max(0, 1 - dt * 8);
       }
       charRoot.position.set(state.x, gyP + num(state.y) + bobY, state.z);
+      }
       charRoot.rotation.set(0, state.heading, 0);
+    }
+
+    // v4: articulated rig animation — idle/walk/run/jump/fall/land/ride.
+    if (charRig) {
+      if (state.mounted) {
+        setRigState('ride');
+      } else if (controller) {
+        setRigState(controller.state.stateName || 'idle');
+      } else {
+        setRigState(state.gait === 'foot-run' ? 'run'
+          : state.gait === 'foot-walk' ? 'walk' : 'idle');
+      }
+      try {
+        charRig.update(dt, {
+          speed: state.speed,
+          vy: state.vy || 0,
+          grounded: state.mounted ? horse.jumpT < 0 : state.onGround,
+          heading: state.heading,
+          crouch: !state.mounted && !!(s && s.crouch),
+          aimT: aimT,
+        });
+      } catch (err) { /* rig hiccup: keep last pose */ }
     }
 
     // -------------------------------------------------- horse transform
@@ -648,6 +764,13 @@ function createPlayer(opts) {
     charRoot.position.set(spawnX, World.groundHeight(spawnX, spawnZ), spawnZ);
     charRoot.rotation.set(0, state.heading, 0);
     charRoot.scale.set(1, 1, 1);
+    state.vy = 0;
+    if (charRig) charRig.setRiding(false);
+    setRigState('idle');
+    if (controller) {
+      controller.reset(new THREE.Vector3(
+        spawnX, World.groundHeight(spawnX, spawnZ), spawnZ));
+    }
     survivalCtx.speed = 0;
     survivalCtx.mounted = false;
     survivalCtx.jumping = false;
@@ -658,6 +781,8 @@ function createPlayer(opts) {
     if (name !== 'aryan' && name !== 'ruksana') return charName;
     if (name === charName) return charName;
     buildCharacter(name);                      // charRoot parenting untouched
+    rigStateName = 'idle';                     // new rig starts fresh
+    if (state.torchOn && charRig) charRig.setTorchArm(1);
     return charName;
   }
 
@@ -665,6 +790,10 @@ function createPlayer(opts) {
     update: update,
     group: group,
     state: state,
+    setAim: (t) => { aimT = clamp(num(t), 0, 1); },
+    physState: () => (controller ? { ...controller.state } : null),
+    rigState: () => (charRig ? { state: rigStateName, phase: charRig.phase } : null),
+    get charRig() { return charRig; },
     pos: pos,
     horsePos: horsePos,
     hurt: hurt,

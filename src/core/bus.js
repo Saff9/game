@@ -22,6 +22,8 @@ const BUS_EVENTS = [
   'player:died',          // emitted once; game shows death screen
   'player:healed',
   'wolf:attack',          // wolf lunge landed
+  'wolf:scare',           // v4: stone landed near wolves { position }
+  'projectile:land',      // v4: stone hit the ground { position, kind }
   'mount',                // player mounted the horse
   'dismount',
   'feed:animal',

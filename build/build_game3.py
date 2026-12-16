@@ -103,6 +103,10 @@ PUBLICS = {
     'hud.js': ['createHUD'],
     'registry.js': ['createRegistry'],
     'player.js': ['createPlayer'],
+    'body.js': ['createRigidBody'],
+    'character.js': ['createCharacterController'],
+    'humanoid-rig.js': ['createHumanoidRig'],
+    'projectiles.js': ['createProjectiles'],
     'props.js': ['createProps'],
     'game.js': ['createGame'],
 }
@@ -177,7 +181,7 @@ html = html.replace('<style>', '<style>\n' + font_css)
 # grass -> systems -> entities -> props -> game -> main.
 js_parts = [
     "'use strict';",
-    '/* Valleybound v3 — three.js r170 (MIT) + reconstructed Equus engine\n'
+    '/* Valleybound v4 — three.js r170 (MIT) + reconstructed Equus engine\n'
     '   + open-world survival modules + 7 GLB characters. One file, zero network. */',
     three,
     '/* ---- vendored GLTFLoader + BufferGeometryUtils (three r170 examples) ---- */',
@@ -195,6 +199,9 @@ js_parts = [
     convert_src(read(G3 / 'core/bus.js'), 'bus.js'),
     convert_src(read(G3 / 'core/assets.js'), 'assets.js'),
     convert_src(read(G3 / 'grass.js'), 'grass.js'),
+    '/* ---- v4 physics ---- */',
+    convert_src(read(G3 / 'physics/body.js'), 'body.js'),
+    convert_src(read(G3 / 'physics/character.js'), 'character.js'),
     '/* ---- systems ---- */',
     convert_src(read(G3 / 'systems/sky.js'), 'sky.js'),
     convert_src(read(G3 / 'systems/daynight.js'), 'daynight.js'),
@@ -205,7 +212,9 @@ js_parts = [
     convert_src(read(G3 / 'systems/survival.js'), 'survival.js'),
     convert_src(read(G3 / 'systems/interact.js'), 'interact.js'),
     convert_src(read(G3 / 'systems/hud.js'), 'hud.js'),
+    convert_src(read(G3 / 'systems/projectiles.js'), 'projectiles.js'),
     '/* ---- entities + props ---- */',
+    convert_src(read(G3 / 'entities/humanoid-rig.js'), 'humanoid-rig.js'),
     convert_src(read(G3 / 'entities/registry.js'), 'registry.js'),
     convert_src(read(G3 / 'entities/player.js'), 'player.js'),
     convert_src(read(G3 / 'props/props.js'), 'props.js'),

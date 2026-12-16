@@ -21,6 +21,11 @@ function createGame(opts) {
   renderer.setClearColor(0x8fae94);
   renderer.outputColorSpace = THREE.SRGBColorSpace;
 
+  addEventListener('resize', () => {
+    camera.aspect = innerWidth / innerHeight;
+    camera.updateProjectionMatrix();
+  });
+
   const bus = createBus();
   const audio = createAudio();
 
@@ -30,10 +35,20 @@ function createGame(opts) {
   // so assets.spawn('horse') / info('horse') work like the GLB animals.
   assets.registerHorse(model.rig.mesh.parent || model.rig.mesh, { height: 1.72, radius: 1.1 });
 
+  // v4: real scene lights — terrain/horse use custom shaders, but the
+  // humanoid rig + GLB props are MeshStandardMaterial and were rendering
+  // near-black without any light in the scene.
+  const hemi = new THREE.HemisphereLight(0xcfe8ff, 0x8a7a5a, 0.9);
+  scene.add(hemi);
+  const sun = new THREE.DirectionalLight(0xfff2dd, 1.6);
+  sun.position.copy(World.SUN_DIR).multiplyScalar(120);
+  scene.add(sun);
+
   const panoTexture = new THREE.Texture(panoImg);
   panoTexture.wrapS = THREE.RepeatWrapping;
-  panoTexture.needsUpdate = true;
-  const sky = createSky(panoTexture);
+  panoTexture.colorSpace = THREE.SRGBColorSpace;   // v4: was missing — the
+  panoTexture.needsUpdate = true;                  // sRGB photo decoded as
+  const sky = createSky(panoTexture);              // linear = dark sky bug
   scene.add(sky.mesh);
 
   const clock = createClock(bus);
@@ -45,6 +60,15 @@ function createGame(opts) {
   const interact = createInteract(bus, assets, input);
   const registry = createRegistry(assets, bus, audio, vfx);
   scene.add(registry.group);
+
+  // v4: stone projectiles (RMB) — scares wolves on landing near them.
+  const projectiles = typeof createProjectiles === 'function'
+    ? createProjectiles({
+        scene, assets, World, vfx, audio, bus,
+        getAnimals: () => registry.animals,
+      })
+    : null;
+  if (projectiles) scene.add(projectiles.group);
 
   const terrain = World.createTerrain(assets.tex, () => sky.state);
   scene.add(terrain.group);
@@ -95,6 +119,10 @@ function createGame(opts) {
   // interact emits these; the player module performs the actual mount
   bus.on('mount', () => { player.mountNow(); audio.saddleUp(); hud.setGait('Walk'); });
   bus.on('dismount', () => { player.dismountNow(); hud.setGait(''); });
+  // v4: wolves flee where a stone lands
+  bus.on('wolf:scare', (p) => {
+    registry.scareWolves && registry.scareWolves(p && (p.position || p));
+  });
 
   // interact context, rebuilt every frame
   const interactCtx = {};
@@ -146,6 +174,7 @@ function createGame(opts) {
   let last = performance.now();
   let t = 0;
   let running = false;
+  let aimCharge = 0;            // v4: RMB stone charge 0..1
 
   function frame(now) {
     requestAnimationFrame(frame);
@@ -157,6 +186,11 @@ function createGame(opts) {
     // 1. clock + sky
     const timeOfDay = clock.update(dt);
     sky.update(timeOfDay);
+    // v4: keep the scene sun/ambient in sync with the sky palette
+    sun.intensity = Math.max(0.08, 1.7 - 1.5 * sky.state.nightDark);
+    sun.color.copy(sky.state.sunColor);
+    sun.position.copy(sky.state.sunDir).multiplyScalar(140);
+    hemi.intensity = Math.max(0.12, 0.95 - 0.72 * sky.state.nightDark);
     const phase = clock.phase;
 
     // 2. player (movement + horse + pipeline lighting)
@@ -230,6 +264,22 @@ function createGame(opts) {
     audio.setWind(clamp(player.state.speed / 6.4, 0, 1));
     if (phase === 'day' && Math.random() < dt * 0.12) audio.birdCall(0.2);
     if (phase === 'night' && Math.random() < dt * 0.05) audio.owl();
+
+    // 11.5 v4: stone throwing (RMB) — charge while held, release to throw
+    if (projectiles) {
+      const throwing = !!input.state.throw && !player.state.mounted;
+      player.setAim(throwing ? Math.min(1, aimCharge + dt * 1.4) : 0);
+      if (throwing) aimCharge = Math.min(1, aimCharge + dt * 1.4);
+      if (!throwing && aimCharge > 0) {
+        const from = player.pos.clone(); from.y += 1.55;
+        const dir = new THREE.Vector3();
+        camera.getWorldDirection(dir);
+        projectiles.throwStone({ from, dir, power: aimCharge });
+        if (typeof audio.whoosh === 'function') audio.whoosh(true);
+        aimCharge = 0;
+      }
+      projectiles.update(dt, camera);
+    }
 
     // 12. sky follows the camera
     sky.mesh.position.copy(camera.position);
@@ -323,6 +373,9 @@ function createGame(opts) {
       clock.skip && clock.skip();
     },
     spawnAt: (kind, x, z) => registry.spawnAt(kind, x, z),
+    projectiles,               // v4 debug: the system itself (throwStone/active)
+    physState: player.physState,
+    rigState: player.rigState,
     toggleRun: (v) => { running = v === undefined ? !running : v; },
     camPos: () => camera.position.toArray().map((n) => Math.round(n * 10) / 10),
   };

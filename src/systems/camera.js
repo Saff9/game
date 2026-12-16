@@ -382,7 +382,7 @@ function createCameraRig(camera, input) {
       lookSmooth.z + vShake.z * 0.25
     );
 
-    const wantFov = 55 + (target.mounted ? 9 * speedN : 0);
+    const wantFov = 55 + (target.mounted ? 9 * speedN : 7 * speedN); // v4: sprint kick on foot too
     fovSmooth = damp(fovSmooth, wantFov, FOV_K, dt);
     camera.fov = fovSmooth;
     camera.updateProjectionMatrix();

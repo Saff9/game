@@ -26,6 +26,13 @@ async function vbBoot() {
     canvas, antialias: true, powerPreference: 'high-performance',
   });
   renderer.outputColorSpace = THREE.SRGBColorSpace;
+  // v4: size the drawing buffer to the real viewport (was CSS-stretched
+  // 300x150 default = the blur), cap DPR at 2 for perf.
+  renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2));
+  renderer.setSize(innerWidth, innerHeight, false);
+  addEventListener('resize', () => {
+    renderer.setSize(innerWidth, innerHeight, false);
+  });
 
   const model = createModel(bytes.buffer);
   vbSetBar(0.2);

@@ -29,6 +29,8 @@ function createInput() {
     look: { x: 0, y: 0 },      // accumulated drag delta since last consume()
     wheel: 0,                  // accumulated wheel delta (camera zoom)
     run: false, gallop: false, jump: false, action: false,
+    crouch: false,          // v4: Ctrl/Z — crouch on foot
+    throw: false,           // v4: RMB held — stone charge; release throws
     mount: false, torch: false, map: false,
     // edges — true only on the frame the key went down:
     jumpEdge: false, actionEdge: false, mountEdge: false, torchEdge: false, mapEdge: false,
@@ -59,6 +61,7 @@ function createInput() {
     state.move.x = x; state.move.z = z;
     state.run = !!keys['shift'];
     state.gallop = !!keys['g'];
+    state.crouch = !!(keys['control'] || keys['z']);
   }
 
   // Caller filters e.repeat, so a (k, true) call here is always a fresh
@@ -87,7 +90,7 @@ function createInput() {
       const k = (e.key || '').toLowerCase();
       // never let the game keys bubble page scroll / focus-tab
       if (k === ' ' || k === 'tab' || k === 'arrowup' || k === 'arrowdown' ||
-          k === 'arrowleft' || k === 'arrowright') e.preventDefault();
+          k === 'arrowleft' || k === 'arrowright' || k === 'control') e.preventDefault();
       if (e.repeat) return;               // edges fire on first down only
       setKey(k, true, e);
       updateMove();
@@ -127,6 +130,7 @@ function createInput() {
       }
       if (e.button === 0 || e.button === 2) {
         dragging = true; lastX = e.clientX; lastY = e.clientY;
+        if (e.button === 2) state.throw = true;   // v4: RMB hold = charge stone
         try { canvas.setPointerCapture(e.pointerId); } catch { /* synthetic */ }
       }
     });
@@ -148,6 +152,7 @@ function createInput() {
         return;
       }
       dragging = false;
+      if (e.button === 2) state.throw = false;    // v4: RMB release = throw
     };
     on(canvas, 'pointerup', dragEnd);
     on(canvas, 'pointercancel', dragEnd);

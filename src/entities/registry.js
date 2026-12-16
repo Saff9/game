@@ -381,6 +381,10 @@ function createRegistry(assets, bus, audio, vfx) {
       trySound(a, px, pz, () => { if (audio && audio.wolfGrowl) audio.wolfGrowl(0.3); }, true);
     }
 
+    if (a.kind === 'wolf' && a.scaredT > 0 && a.state !== 'flee') {
+      a.state = 'flee'; a.timer = a.scaredT;
+    }
+    if (a.scaredT > 0) a.scaredT -= dt;
     switch (a.state) {
       case 'sleep':
         // day sleeper: wakes when the player comes within 25 m, or at dusk
@@ -520,6 +524,9 @@ function createRegistry(assets, bus, audio, vfx) {
       }
     }
 
+    if (a.kind === 'wolf' && a.scaredT > 0 && a.state !== 'flee') {
+      a.state = 'flee'; a.timer = a.scaredT;
+    }
     switch (a.state) {
       case 'sleep':
         moveAgent(a, dt, 0);
@@ -643,6 +650,21 @@ function createRegistry(assets, bus, audio, vfx) {
 
   function updateTorch(on) { torchOn = !!on; }
 
+  // v4: wolves flee where a stone lands (bus 'wolf:scare' { position }).
+  function scareWolves(p) {
+    if (!p) return;
+    const sx = p.x, sz = p.z;
+    for (const a of animals) {
+      if (a.kind !== 'wolf') continue;
+      if (Math.hypot(a.x - sx, a.z - sz) < 14) {
+        a.state = 'flee';
+        a.timer = 8;                       // flee state counts down in update()
+        a.scaredT = 8;                     // v4: sticky — state machine can't re-wander while > 0
+        a.desiredHeading = Math.atan2(a.x - sx, a.z - sz);
+      }
+    }
+  }
+
   function update(dt, t, playerPos, playerSpeed, timeOfDay, phase, playerHurt) {
     tNow = t;
     if (!playerPos) return;
@@ -666,6 +688,7 @@ function createRegistry(assets, bus, audio, vfx) {
     animals,
     nearestFriendly,
     spawnAt,
+    scareWolves,
     // debug/testing surface (not in contract; harmless extras)
     cells,
     caps: { friendly: CAP_FRIENDLY, wolf: CAP_WOLF },

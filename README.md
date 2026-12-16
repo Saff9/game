@@ -1,5 +1,27 @@
 # Valleybound
 
+## Valleybound v4 — GTA-style character motion & real physics
+
+- **Kinematic character controller** (`src/physics/`): capsule body, gravity
+  integration, coyote-time + jump-buffer jumps, slope slide, auto-step,
+  sphere-collider push-out — walk 3.4 / run 6.4 / sprint 8.6 m/s.
+- **17-joint articulated humanoid rig** (`src/entities/humanoid-rig.js`):
+  procedural walk/run/sprint gaits with knee-bend lag, arm counter-swing,
+  torso lean into acceleration, head stabilization, phase-locked footsteps,
+  jump/fall/land/crouch/ride poses, aim & torch arm blends.
+- **Real scene lighting**: HemisphereLight + DirectionalLight driven by the
+  sky state every frame (the rig/props were near-black before).
+- **Pixel-perfect canvas**: `setPixelRatio` + `setSize` + resize handlers
+  (the drawing buffer was a CSS-stretched 300x150 default = the blur).
+- **Sky v2**: sRGB pano fix (dark-sky bug), continuous 24h sun arc (sun now
+  goes *below* the horizon at night), brighter day palette, directional
+  dawn/dusk glow, star & moon upgrades, exposure uniform.
+- **Stone throwing** (RMB charge + release): pooled projectiles with
+  ballistic arcs, dust puffs, wolves flee where stones land.
+- Sprint FOV kick on foot, crouch (Ctrl/Z), 88+ unit tests across physics /
+  rig / sky / projectiles, 16/18 headless integration checks green.
+
+
 An **open-world survival riding game** in a single HTML file — the real
 95,415-vertex **Equus** horse (reconstructed bun.dev engine with its wasm
 per-vertex lighting pipeline) ridden through an infinite procedural valley,
