@@ -50,6 +50,17 @@ export function createGrass(T, scene) {
       varying vec2 vUv;
       varying float vShade;
       varying vec3 vTint;
+      float vhash(vec2 p) {
+        return fract(sin(dot(floor(p), vec2(127.1, 311.7))) * 43758.5453);
+      }
+      float vnoise2(vec2 p) {
+        vec2 i = floor(p), f = fract(p);
+        f = f * f * (3.0 - 2.0 * f);
+        float a = vhash(i), b = vhash(i + vec2(1.0, 0.0));
+        float c = vhash(i + vec2(0.0, 1.0)), d = vhash(i + vec2(1.0, 1.0));
+        float v = mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+        return clamp((v - 0.5) * 1.6 + 0.5, 0.0, 1.0);
+      }
       void main() {
         vUv = uv;
         float hscale = aRand.y;
@@ -70,7 +81,17 @@ export function createGrass(T, scene) {
         p.xz += dir * push * h;
         // camera-facing tilt for coverage: none needed, cards are crossed
         vShade = 0.55 + 0.45 * h;                       // tip lighter
-        vTint = vec3(0.94, 1.02, 0.80) * (0.85 + aRand.z * 0.3);
+        // multi-octave dry field matching the terrain shader (0.041 base)
+        float gv1 = vnoise2(aRoot.xz * 0.041 + 31.7);
+        float gv2 = vnoise2(aRoot.xz * 0.11 + 7.3);
+        float gv3 = vnoise2(aRoot.xz * 0.23 + 91.2);
+        float dryN = gv1 * 0.55 + gv2 * 0.30 + gv3 * 0.15;
+        float dryP = smoothstep(0.62, 0.78, dryN);
+        // per-blade jitter so patch edges aren't hard
+        dryP = clamp(dryP + (aRand.z - 0.5) * 0.35, 0.0, 1.0);
+        // lerp blade albedo toward straw (R>G) for a real hue shift
+        vec3 baseTint = mix(vec3(0.94, 1.02, 0.80), vec3(1.95, 1.55, 0.45), dryP);
+        vTint = baseTint * (0.85 + aRand.z * 0.3);
         gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0);
       }`,
     fragmentShader: /* glsl */`
@@ -94,6 +115,9 @@ export function createGrass(T, scene) {
   const mesh = new THREE.Mesh(geo, mat);
   mesh.frustumCulled = false;
   mesh.renderOrder = 2;
+  mesh.receiveShadow = true;      // v7: blades take tree/char shadows
+  if (scene) scene.add(mesh);    // v7 fix: the mesh was built but never
+                                 // attached — grass never rendered
 
   // ---- ring allocator: fill cells around the horse --------------------
   const CELL = 1.9;                       // metres per cell
@@ -144,15 +168,17 @@ export function createGrass(T, scene) {
           slots.set(k, ids);              // remember empty so we don't retry
           continue;
         }
-        for (let b = 0; b < 2; b++) {     // two blades per cell
+        // v7: 3 blades per cell with stronger scale/rotation variety —
+        // breaks the visible grid pattern
+        for (let b = 0; b < 3; b++) {
           const i = acquire();
           if (i < 0) break;
           ids.push(i);
-          const bx = wx + (rand() - 0.5) * CELL * 0.95;
-          const bz = wz + (rand() - 0.5) * CELL * 0.95;
+          const bx = wx + (rand() - 0.5) * CELL * 1.15;
+          const bz = wz + (rand() - 0.5) * CELL * 1.15;
           aRoot[3 * i] = bx; aRoot[3 * i + 1] = groundHeight(bx, bz); aRoot[3 * i + 2] = bz;
           aRand[3 * i] = rand() * 6.283;
-          aRand[3 * i + 1] = 0.6 + rand() * 0.8;
+          aRand[3 * i + 1] = 0.45 + rand() * 1.15;   // wider height range
           aRand[3 * i + 2] = rand();
           aWind[i] = (1 - path * 0.85) * (0.6 + rand() * 0.4);
         }

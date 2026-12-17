@@ -39,6 +39,15 @@ const ASSET_TARGET_HEIGHTS = {
   deer: 1.45,        // stag-sized deer
   fox: 0.55,
   husky: 0.72,
+  // v7: Quaternius nature pack (flat-color stylized, CC0). Height targets
+  // tune the authored sizes to our world scale.
+  treeBirch1: 7.0,
+  treeBirch2: 6.5,
+  treeBirch3: 8.0,
+  treePine1: 7.5,
+  treePine2: 9.0,
+  treePine3: 10.0,
+  bush1: 1.1,
 };
 
 const ASSET_TEXTURE_KEYS = [

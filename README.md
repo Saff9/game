@@ -1,5 +1,55 @@
 # Valleybound
 
+## Valleybound v7.0 — The Visual Overhaul: real 3D forests, living meadow, fog, enterable cottages
+
+- **Real 3D trees** (Quaternius CC0 GLBs, instanced): birch/pine varieties
+  with layered 3D foliage replace the flat billboard cards — AI-vision
+  verdict: "modern stylized, Fortnite/Zelda-like". Wind-sway vertex
+  shader animates canopies; forests ~2x denser; old chinar impostors
+  retired. (`src/props/props.js` v7 pools)
+- **Terrain anti-tiling**: dual-scale texture blending + iq-hash value
+  noise breaks the 2m repeat into ~600m variation; multi-octave dry/clover
+  patch fields (24m/9m/4m scales) turn the flat green carpet into a
+  patchy meadow (green/straw mix, verified by pixel histogram + AI
+  review 4→7/10). Grass blades follow the SAME noise field so carpet and
+  ground agree; 3 varied tufts per cell. (`src/core/world.js`,
+  `src/grass.js`)
+- **Atmosphere**: scene-wide linear fog synced to the sky palette —
+  distant trees now blend into the horizon instead of pasting against
+  it (all Lambert/GLB objects pick it up automatically).
+- **Tree contact shadows**: instanced dark discs under every tree,
+  offset opposite the sun — A/B pixel-verified rendering.
+- **Enterable cottages**: the first building of every hamlet is now a
+  real enterable house — walls with a genuine doorway gap (the ONLY way
+  in), windows with wooden cross-bars, plank floor, table + stool
+  inside. Wall colliders (sphere rows, doorway span skipped) verified:
+  door passable, walls push the player out, standing inside works.
+  (`enterableCottageParts` + `houseColliders` in props.js)
+- **Rider position verified by measurement**: hips 0.07m from horse
+  center toward the head, 0.00m lateral — dead center on the spine
+  (probe_riderpos).
+- Fixed: grass mesh was never attached to the scene (created but
+  orphaned since v2!) — now renders with per-blade variety.
+
+## Valleybound v6.0 — The Living Valley: riding polished, customization, new wildlife, villagers
+
+- **Riding fixed for real (measured, not guessed)**:
+  - *Mount pose*: saddle offset calibrated against the Equus bounding box
+    (rider hips land at 1.51 m, just below the 1.61 m withers); the Mixamo
+    seat pose is additive bone deltas (thigh -0.62 X / ±1.20 Z, calf
+    -0.35 X) — feet straddle 1.08 m apart at the horse's sides.
+  - *Smooth mounting*: 0.65 s ease-out arc + 0.4 s dismount hop.
+  - *No more foot-slide*: `animator.setGroundSpeed(mps)` uses the stride
+    law (one cycle covers `2*stride` m) — mount and wild herds both call it.
+- **Character facing**: heading 0 = +Z travel; Soldier faces -Z at rest
+  so `model.rotation.y = PI` (measured: visor +0.079 along travel).
+- **Customization (U)**: 12 outfit colours, localStorage persisted.
+- **New wildlife (CC0 Quaternius)**: deer herds, foxes, husky companion —
+  13 clips each, per-instance skeletons, state->clip crossfades.
+- **NPC villagers**: RDR2-style schedules (work/social/fire/sleep), E-talk.
+- **BGMI-style named POIs** on the full map (M).
+- **Trees/rocks solid** (v6 colliders), calm wild horses, goat scream.
+
 ## Valleybound v6.0 — The Living Valley: riding polished, customization, new wildlife, villagers
 
 - **Riding fixed for real (measured, not guessed)**:

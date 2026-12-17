@@ -43,6 +43,11 @@ function createGame(opts) {
   // near-black without any light in the scene.
   const hemi = new THREE.HemisphereLight(0xcfe8ff, 0x8a7a5a, 0.9);
   scene.add(hemi);
+  // v7: scene-wide linear fog — Lambert props/trees/GLBs blend into the
+  // horizon like the terrain shader already does (kills the "pasted"
+  // look of distant trees)
+  const sceneFog = new THREE.Fog(0x76736b, 105, 165);
+  scene.fog = sceneFog;
   const sun = new THREE.DirectionalLight(0xfff2dd, 1.6);
   sun.position.copy(World.SUN_DIR).multiplyScalar(120);
   scene.add(sun);
@@ -215,6 +220,7 @@ function createGame(opts) {
 
   // v6: tree/rock collision sync state (frame-loop helpers)
   const treeCols = new Map();         // harvestable key -> collider id
+  const houseCols = new Map();        // v7: wall-circle -> collider id
   let treeColT = 0;                   // sync timer
 
   function frame(now) {
@@ -230,6 +236,12 @@ function createGame(opts) {
     // v4: keep the scene sun/ambient in sync with the sky palette
     sun.intensity = Math.max(0.08, 1.7 - 1.5 * sky.state.nightDark);
     sun.color.copy(sky.state.sunColor);
+    // v7: keep scene fog on the sky palette
+    if (sceneFog && sky.state.fogColor) {
+      sceneFog.color.copy(sky.state.fogColor);
+      sceneFog.near = sky.state.fogNear || 105;
+      sceneFog.far = sky.state.fogFar || 165;
+    }
     sun.position.copy(sky.state.sunDir).multiplyScalar(140);
     hemi.intensity = Math.max(0.12, 0.95 - 0.72 * sky.state.nightDark);
     const phase = clock.phase;
@@ -246,6 +258,17 @@ function createGame(opts) {
       const ppos = player.pos;
       const near = props.harvestablesNear
         ? props.harvestablesNear(ppos, 45) : [];
+      // v7: enterable-house wall colliders (spheres along the walls,
+      // doorway span skipped — the door is the only way in)
+      if (props.houseColliders) {
+        for (const hw of props.houseColliders()) {
+          if (houseCols.has(hw)) continue;
+          if (Math.hypot(hw.x - ppos.x, hw.z - ppos.z) > 90) continue;
+          houseCols.set(hw, player.addCollider(
+            new THREE.Vector3(hw.x, World.groundHeight(hw.x, hw.z) + 1.0, hw.z),
+            hw.r));
+        }
+      }
       const wanted = new Set();
       for (const h of near) {
         wanted.add(h.key);

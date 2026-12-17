@@ -77,6 +77,7 @@ function createPlayer(opts) {
   // -------------------------------------------------------- scene graph
   // v2 game.js lines 95-115 (exact wiring):
   const group = new THREE.Group();
+  group.castShadow = true;
   const horseRoot = new THREE.Group();
   group.add(horseRoot);
   if (rig && rig.mesh) {

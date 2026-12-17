@@ -163,18 +163,73 @@ const groundFrag = /* glsl */`
   uniform sampler2D grass, grassN, dirt, dirtN;
   uniform vec3 sunDir, sunColor, fogColor, cameraPos, ambient;
   uniform float fogNear, fogFar, nightDark;
+
+  // v7 anti-tiling: cheap hash noise + dual-scale texture blend.
+  // Sample at two unrelated scales and mix by large-scale noise so the
+  // repetition period becomes ~600 m instead of 2 m; per-cell hue jitter
+  // kills the carpet look.
+  // iq's hash — uniform 0-1 distribution (the naive fract hash clusters
+  // near 0.25 and starves the smoothstep thresholds)
+  float hash21(vec2 p) {
+    return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+  }
+  float vnoise(vec2 p) {
+    vec2 i = floor(p), f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    float a = hash21(i), b = hash21(i + vec2(1.0, 0.0));
+    float c = hash21(i + vec2(0.0, 1.0)), d = hash21(i + vec2(1.0, 1.0));
+    float v = mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+    // value noise clusters near 0.5 after interpolation: widen it
+    return clamp((v - 0.5) * 1.6 + 0.5, 0.0, 1.0);
+  }
+
   void main() {
-    vec2 uvG = vUv * 24.0;
-    vec2 uvD = vUv * 12.0;
-    vec3 albedo = mix(pow(texture2D(grass, uvG).rgb, vec3(2.2)),
-                      pow(texture2D(dirt, uvD).rgb, vec3(2.2)), vSplat);
-    vec3 nmap = mix(texture2D(grassN, uvG).rgb, texture2D(dirtN, uvD).rgb, vSplat) * 2.0 - 1.0;
+    // world-space UVs (per-metre), scale pairs chosen coprime
+    vec2 wuv = vWorld.xz;
+    vec2 uvG1 = wuv * 0.42;                 // fine detail
+    vec2 uvG2 = wuv * 0.071;                // macro variation (coprime-ish)
+    float macro = vnoise(wuv * 0.013);      // ~77 m patches
+    vec2 uvD1 = wuv * 0.21;
+    vec2 uvD2 = wuv * 0.037;
+
+    vec3 g1 = pow(texture2D(grass, uvG1).rgb, vec3(2.2));
+    vec3 g2 = pow(texture2D(grass, uvG2).rgb, vec3(2.2));
+    vec3 d1 = pow(texture2D(dirt, uvD1).rgb, vec3(2.2));
+    vec3 d2 = pow(texture2D(dirt, uvD2).rgb, vec3(2.2));
+    vec3 albedo = mix(mix(g1, g2, macro * 0.62),
+                      mix(d1, d2, macro * 0.62), vSplat);
+
+    // per-patch hue/gain jitter (subtle, breaks uniformity)
+    float pj = vnoise(wuv * 0.05) - 0.5;
+    albedo *= 1.0 + pj * 0.16;
+    albedo.g *= 1.0 + pj * 0.05;
+
+    // v7.1: dry-grass + clover patch fields (applied in DISPLAY space
+    // after tone mapping — the Reinhard curve crushes albedo-space tints)
+    // v7.2: multi-scale dry field — a 47 m single octave is bigger than
+    // the whole view at spawn (one cell = one colour). Three octaves from
+    // 24 m down to 6 m give patchiness at screen scale.
+    float dryN = vnoise(wuv * 0.041 + 31.7) * 0.55
+               + vnoise(wuv * 0.11 + 7.3) * 0.30
+               + vnoise(wuv * 0.23 + 91.2) * 0.15;
+    float dry = smoothstep(0.62, 0.78, dryN);
+    float clover = smoothstep(0.58, 0.78, vnoise(wuv * 0.033 + 71.3));
+
+    vec2 nuv = mix(uvG1, uvD1, vSplat);
+    vec3 nmap = mix(texture2D(grassN, nuv).rgb,
+                    texture2D(dirtN, nuv).rgb, vSplat) * 2.0 - 1.0;
     vec3 N = normalize(vNormalW + nmap * 0.55);
     float diff = max(dot(N, sunDir), 0.0);
     vec3 light = ambient + sunColor * (1.55 * diff);
     vec3 col = albedo * light;
     col = col / (col + 0.42);
     vec3 disp = pow(col, vec3(1.0 / 2.2));
+    // display-space patch grading: LERP toward straw / deep-green colors
+    // (a multiplicative tint can't shift hue green->straw; R must exceed G)
+    vec3 straw = vec3(0.78, 0.66, 0.30) * (0.55 + disp.g * 0.9);
+    disp = mix(disp, straw, dry * (1.0 - vSplat) * 0.62);
+    vec3 cloverC = vec3(0.16, 0.38, 0.14) * (0.5 + disp.g * 1.1);
+    disp = mix(disp, cloverC, clover * (1.0 - vSplat) * 0.5);
     disp *= (1.0 - nightDark);                       // night dims the ground
     float fog = smoothstep(fogNear, fogFar, distance(vWorld.xz, cameraPos.xz));
     gl_FragColor = vec4(mix(disp, fogColor, fog), 1.0);

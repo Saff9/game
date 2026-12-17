@@ -223,6 +223,119 @@ function createProps(assets, bus, audio) {
   const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), E = new THREE.Euler(),
     P = new THREE.Vector3(), S = new THREE.Vector3();
 
+  // ======================================================= v7 GLB TREES
+  // Real 3D Quaternius trees (flat-color stylized CC0), instanced with a
+  // wind-sway vertex shader. Each GLB mesh is split by material group
+  // (trunk vs leaves) into its own InstancedMesh; all parts of one tree
+  // share the same instance transform index.
+  const TREE_ASSETS = [
+    ['birch1', 'treeBirch1'], ['birch2', 'treeBirch2'], ['birch3', 'treeBirch3'],
+    ['pine1', 'treePine1'], ['pine2', 'treePine2'], ['pine3', 'treePine3'],
+  ];
+  let treePoolsV7 = null;  // built in initGLBTrees() when assets resolve
+  let v7Ready = false;
+
+  // v7 place: all parts of one tree share the transform (same idx)
+  function placeV7(pool, x, y, z, ry, s, tilt) {
+    const parts = treePoolsV7[pool];
+    if (!parts) return -1;
+    let idx = -1;
+    for (const im of parts) {
+      if (im.count >= im.instanceMatrix.count) continue;
+      idx = im.count;
+      E.set(tilt * 0.7, ry, tilt);
+      Q.setFromEuler(E);
+      P.set(x, y, z);
+      S.setScalar(s);
+      M.compose(P, Q, S);
+      im.setMatrixAt(idx, M);
+      im.count++;
+      im.instanceMatrix.needsUpdate = true;
+    }
+    return idx;
+  }
+
+  function makeSwayMaterial(base, strength) {
+    const mat = base.clone();
+    mat.onBeforeCompile = (shader) => {
+      shader.uniforms.uTime = { value: 0 };
+      mat.userData.shader = shader;
+      // sway only above the trunk base: bend by height^2 so roots stay put
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>',
+          '#include <common>\nuniform float uTime;')
+        .replace('#include <begin_vertex>',
+          '#include <begin_vertex>\n' +
+          'float swayH = max(position.y, 0.0);\n' +
+          'float sway = sin(uTime * 1.7 + position.x * 0.35 + position.z * 0.21) * ' +
+          strength + ' * swayH * swayH * 0.01;\n' +
+          'transformed.x += sway;\n' +
+          'transformed.z += sway * 0.6;\n');
+    };
+    return mat;
+  }
+
+  // Split a multi-material geometry into per-material sub-geometries by
+  // copying each group's index range into a fresh BufferGeometry (real
+  // extraction, not a draw-range trick, so instancing works per part).
+  function splitByGroups(geo, mats) {
+    const out = [];
+    if (!geo.groups || !geo.groups.length || mats.length < 2) {
+      return [{ geo, mat: Array.isArray(mats) ? mats[0] : mats }];
+    }
+    const idx = geo.index ? geo.index.array : null;
+    if (!idx) return [{ geo, mat: mats[0] }];
+    for (let gi = 0; gi < mats.length; gi++) {
+      const grp = geo.groups.find((g) => g.materialIndex === gi);
+      if (!grp) continue;
+      const sub = new THREE.BufferGeometry();
+      for (const name of Object.keys(geo.attributes)) {
+        const attr = geo.attributes[name];
+        sub.setAttribute(name, new THREE.BufferAttribute(
+          attr.array, attr.itemSize, attr.normalized));
+      }
+      const subIdx = idx.slice(grp.start, grp.start + grp.count);
+      sub.setIndex(new THREE.BufferAttribute(subIdx, 1));
+      // non-indexed attribute arrays are shared full-size: safe, extra
+      // verts just aren't drawn (they belong to other groups)
+      out.push({ geo: sub, mat: mats[gi] });
+    }
+    return out;
+  }
+
+  function initGLBTrees(A) {
+    if (!A || !A.spawn || !A.info) return false;
+    if (!A.info('treeBirch1')) return false;
+    const CAPT = 500;
+    treePoolsV7 = {};
+    for (const [poolName, assetName] of TREE_ASSETS) {
+      const src = A.spawn(assetName);
+      if (!src || !src.isObject3D) continue;
+      const built = [];
+      src.updateWorldMatrix(true, true);
+      src.traverse((o) => {
+        if (!o.isMesh || !o.geometry) return;
+        // bake world transform so the tree stands at origin, base ~y0
+        const geo = o.geometry.clone();
+        geo.applyMatrix4(o.matrixWorld);
+        const mats = Array.isArray(o.material) ? o.material : [o.material];
+        for (const { geo: partGeo, mat } of splitByGroups(geo, mats)) {
+          const isLeaf = /green|leaf|darkgreen/i.test(mat.name || '');
+          const swayMat = makeSwayMaterial(mat, isLeaf ? 1.4 : 0.5);
+          const im = new THREE.InstancedMesh(partGeo, swayMat, CAPT);
+          im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+          im.frustumCulled = false;
+          im.count = 0;
+          group.add(im);
+          built.push(im);
+        }
+      });
+      if (built.length) treePoolsV7[poolName] = built;
+    }
+    return !!Object.keys(treePoolsV7).length;
+  }
+
+
   // v5 harvestables: every placed tree/rock instance is queryable for the
   // gather system. Records survive the per-cell pool refill (keyed by
   // world position, hp persists across refills until fully harvested).
@@ -234,6 +347,16 @@ function createProps(assets, bus, audio) {
     greatTrunk: 'tree', greatCard: 'tree',
     deadTrunk: 'deadwood', rock: 'rock',
   };
+
+  function tryInitV7() {
+    if (v7Ready) return;
+    try {
+      v7Ready = initGLBTrees(assets);
+    } catch (err) {
+      console.warn('[props] v7 tree init failed:', err);
+      v7Ready = false;
+    }
+  }
 
   function place(pool, x, y, z, ry, s, tilt) {
     const list = pools[pool];
@@ -301,7 +424,18 @@ function createProps(assets, bus, audio) {
     const pool = pools[rec.pool];
     if (rec.hp <= 0) {
       rec.gone = true;
-      if (pool && rec.idx < pool.count) {
+      if (rec.parts && rec.counts) {
+        // v7 GLB tree: hide every instanced part (trunk + leaves share idx)
+        for (let pi = 0; pi < rec.parts.length; pi++) {
+          const im = rec.parts[pi];
+          const idx = rec.counts[pi];
+          if (!im || idx == null || idx < 0 || idx >= im.count) continue;
+          M.makeScale(0, 0, 0);
+          M.setPosition(rec.x, -50, rec.z);
+          im.setMatrixAt(idx, M);
+          im.instanceMatrix.needsUpdate = true;
+        }
+      } else if (pool && rec.idx < pool.count) {
         M.makeScale(0, 0, 0);
         M.setPosition(rec.x, -50, rec.z);
         pool.setMatrixAt(rec.idx, M);
@@ -382,6 +516,7 @@ function createProps(assets, bus, audio) {
   }
 
   function addCell(cx, cz) {
+    tryInitV7();                     // v7: one-time GLB tree pool build
     const r = rng(cellSeed(cx, cz));
     const wx = cx * PROP_CELL + PROP_CELL / 2;
     const wz = cz * PROP_CELL + PROP_CELL / 2;
@@ -399,7 +534,7 @@ function createProps(assets, bus, audio) {
     }
     const density = World.forestDensity(wx, wz);
     if (density < 0.08) return;
-    const n = Math.min(9, Math.floor(density * 6 + 2));
+    const n = Math.min(14, Math.floor(density * 10 + 3));   // v7: denser forests
     for (let k = 0; k < n; k++) {
       const x = cx * PROP_CELL + r() * PROP_CELL;
       const z = cz * PROP_CELL + r() * PROP_CELL;
@@ -415,13 +550,35 @@ function createProps(assets, bus, audio) {
       const s = 0.85 + r() * 0.6;
       const kind = r();
       const tilt = (r() - 0.5) * 0.09;
-      if (kind < 0.55) {          // oak
+      if (v7Ready) {
+        // v7: real 3D GLB trees, species by biome + random
+        const roll = r();
+        let pool;
+        if (roll < 0.4) pool = 'birch' + (1 + Math.floor(r() * 3));
+        else pool = 'pine' + (1 + Math.floor(r() * 3));
+        const isApple = f2.kind === 'grove' && r() < 0.3;
+        placeV7(pool, x, y, z, r() * 6.28, s * 0.9, tilt);
+        if (treeBlobPool) placeTreeBlob(x, z, s * 0.9);
+        if (isApple) {
+          // keep the apple-card economy: hang apples in the GLB canopy
+          appleTrees.push(makeAppleTree(x, y, z, s, r));
+        }
+        // harvestable bookkeeping (chop system works on any tree)
+        const hkey = Math.round(x) + ',' + Math.round(z);
+        if (!harvestables.has(hkey)) {
+          harvestables.set(hkey, {
+            kind: 'tree', x, z, hp: 3, gone: false,
+            pool: 'v7tree', idx: -1, key: hkey,
+            parts: treePoolsV7[pool],
+            counts: treePoolsV7[pool] ? treePoolsV7[pool].map((im) => im.count - 1) : [],
+          });
+        }
+      } else if (kind < 0.55) {    // oak (v2 fallback)
         const isApple = f2.kind === 'grove' && r() < 0.3;
         place('oakTrunk', x, y, z, r() * 6.28, s, tilt);
         if (!isApple) place('oakBall', x, y, z, r() * 6.28, s, 0);
         for (let c = 0; c < 2; c++) place('oakCard', x, y, z, r() * 6.28, s, 0);
         if (isApple) {
-          // register as an apple tree: canopy cards + 4-6 hanging apple quads
           appleTrees.push(makeAppleTree(x, y, z, s, r));
         }
       } else if (kind < 0.8) {    // pine
@@ -603,6 +760,7 @@ function createProps(assets, bus, audio) {
   // per macro-cell at a hashed position, 1 in 2 cells. Pure instanced pool,
   // rebuilt each stream pass like the other trees.
   function addGreatTrees(pcx, pcz, range) {
+    if (v7Ready) return;                     // v7: GLB trees replace chinar impostors
     const r0 = Math.ceil(range / (MACRO / PROP_CELL));
     for (let i = -r0; i <= r0; i++) {
       for (let j = -r0; j <= r0; j++) {
@@ -760,6 +918,134 @@ function createProps(assets, bus, audio) {
     return { parts, w, d, h };
   }
 
+  // v7: ENTERABLE COTTAGE — walls with a real doorway gap + window
+  // openings, plank floor, interior back wall material. The gap is the
+  // ONLY way in (walls register colliders in game.js via houseColliders).
+  function enterableCottageParts(r) {
+    const w = 5.6 + r() * 1.6, d = 4.8 + r() * 1.4, h = 2.6;
+    const t = 0.22;                          // wall thickness
+    const parts = [];
+    const doorW = 1.05, doorH = 2.0;
+    const winW = 1.0, winH = 0.95, winY = 1.45;
+
+    // front wall (z+): two segments beside the doorway + lintel above
+    const segW = (w - doorW) / 2;
+    for (const s of [-1, 1]) {
+      const seg = new THREE.BoxGeometry(segW, h, t);
+      seg.translate(s * (doorW / 2 + segW / 2), h / 2, d / 2);
+      parts.push([seg, 'plaster']);
+    }
+    const lintel = new THREE.BoxGeometry(doorW + 0.3, h - doorH, t);
+    lintel.translate(0, doorH + (h - doorH) / 2, d / 2);
+    parts.push([lintel, 'plaster']);
+    // door frame (decorative, no collision)
+    const frameL = new THREE.BoxGeometry(0.1, doorH + 0.15, t + 0.06);
+    frameL.translate(-doorW / 2 - 0.05, (doorH + 0.15) / 2, d / 2);
+    parts.push([frameL, 'wood']);
+    const frameR = frameL.clone();
+    frameR.translate(doorW + 0.1, 0, 0);
+    parts.push([frameR, 'wood']);
+
+    // back wall (z-): solid + one window opening (segs + sill + header)
+    const backSegW = (w - winW) / 2;
+    for (const s of [-1, 1]) {
+      const seg = new THREE.BoxGeometry(backSegW, h, t);
+      seg.translate(s * (winW / 2 + backSegW / 2), h / 2, -d / 2);
+      parts.push([seg, 'plaster']);
+    }
+    const below = new THREE.BoxGeometry(winW, winY, t);
+    below.translate(0, winY / 2, -d / 2);
+    parts.push([below, 'plaster']);
+    const above = new THREE.BoxGeometry(winW, h - winY - winH, t);
+    above.translate(0, winY + winH + (h - winY - winH) / 2, -d / 2);
+    parts.push([above, 'plaster']);
+
+    // side walls: each with a window
+    for (const s of [-1, 1]) {
+      const sideSegD = (d - winW) / 2;
+      for (const e of [-1, 1]) {
+        const seg = new THREE.BoxGeometry(t, h, sideSegD);
+        seg.translate(s * w / 2, h / 2, e * (winW / 2 + sideSegD / 2));
+        parts.push([seg, 'plaster']);
+      }
+      const belowS = new THREE.BoxGeometry(t, winY, winW);
+      belowS.translate(s * w / 2, winY / 2, 0);
+      parts.push([belowS, 'plaster']);
+      const aboveS = new THREE.BoxGeometry(t, h - winY - winH, winW);
+      aboveS.translate(s * w / 2, winY + winH + (h - winY - winH) / 2, 0);
+      parts.push([aboveS, 'plaster']);
+      // window cross-bars
+      const barH = new THREE.BoxGeometry(t + 0.05, 0.06, winW);
+      barH.translate(s * w / 2, winY + winH / 2, 0);
+      parts.push([barH, 'wood']);
+      const barV = new THREE.BoxGeometry(t + 0.05, winH, 0.06);
+      barV.translate(s * w / 2, winY + winH / 2, 0);
+      parts.push([barV, 'wood']);
+    }
+
+    // interior plank floor
+    const floor = new THREE.BoxGeometry(w - 0.05, 0.07, d - 0.05);
+    floor.translate(0, 0.035, 0);
+    parts.push([floor, 'wood']);
+
+    // base + roof (same as solid houses)
+    const base = new THREE.BoxGeometry(w + 0.14, 0.5, d + 0.14);
+    base.translate(0, 0.25, 0);
+    parts.push([base, 'stone']);
+    const pitch = Math.atan2(h * 0.65, d / 2 + 0.35);
+    const slopeLen = Math.hypot(d / 2 + 0.35, h * 0.65);
+    for (const s of [-1, 1]) {
+      const slab = new THREE.BoxGeometry(w + 0.5, 0.14, slopeLen);
+      slab.rotateX(s * pitch);
+      slab.translate(0, h + h * 0.30, (s * (d / 2 + 0.35)) / 2 + s * 0.05);
+      parts.push([slab, 'roof']);
+    }
+    // interior: a table + stool so the room isn't empty
+    const table = new THREE.BoxGeometry(1.1, 0.07, 0.7);
+    table.translate(-w * 0.22, 0.82, -d * 0.18);
+    parts.push([table, 'wood']);
+    const tLeg = new THREE.BoxGeometry(0.08, 0.8, 0.08);
+    tLeg.translate(-w * 0.22, 0.4, -d * 0.18);
+    parts.push([tLeg, 'wood']);
+    const stool = new THREE.BoxGeometry(0.42, 0.06, 0.42);
+    stool.translate(-w * 0.22 + 0.9, 0.45, -d * 0.18);
+    parts.push([stool, 'wood']);
+    const sLeg = new THREE.BoxGeometry(0.07, 0.42, 0.07);
+    sLeg.translate(-w * 0.22 + 0.9, 0.21, -d * 0.18);
+    parts.push([sLeg, 'wood']);
+
+    return { parts, w, d, h, enterable: true, doorW };
+  }
+
+  function doorWLocal() { return 1.05; }
+
+  // v7: enterable-house collider registry. Each wall becomes 2-3 physics
+  // spheres (r ~ half wall length is too fat; use 0.9m spheres spaced
+  // along the wall) EXCEPT the doorway span. game.js registers them
+  // through player.addCollider like tree trunks.
+  const houseWalls = [];            // {x, z, r} world-space circle colliders
+  function registerEnterable(bx, bz, rotY, w, d, doorW) {
+    const cos = Math.cos(rotY), sin = Math.sin(rotY);
+    // local->world: the cottage's local axes rotated by rotY. Wall lines:
+    // front z=+d/2 (door gap at |x|<doorW/2), back z=-d/2, sides x=±w/2.
+    const toW = (lx, lz) => [bx + lx * cos + lz * sin, bz - lx * sin + lz * cos];
+    const addRow = (lx0, lz0, lx1, lz1, skipMid) => {
+      const len = Math.hypot(lx1 - lx0, lz1 - lz0);
+      const n = Math.max(2, Math.ceil(len / 1.6));
+      for (let i = 0; i <= n; i++) {
+        const u = i / n;
+        if (skipMid && Math.abs(u - 0.5) < 0.18) continue;   // doorway span
+        const lx = lx0 + (lx1 - lx0) * u, lz = lz0 + (lz1 - lz0) * u;
+        const [x, z] = toW(lx, lz);
+        houseWalls.push({ x, z, r: 0.85 });
+      }
+    };
+    addRow(-w / 2, d / 2, w / 2, d / 2, true);       // front (with door gap)
+    addRow(-w / 2, -d / 2, w / 2, -d / 2, false);    // back
+    addRow(-w / 2, -d / 2, -w / 2, d / 2, false);    // left
+    addRow(w / 2, -d / 2, w / 2, d / 2, false);      // right
+  }
+
   function buildHamlet(f, cx, cz) {
     const g = new THREE.Group();
     const r = rng(((cx * 83492791) ^ (cz * 2971215073) ^ 5) >>> 0);
@@ -771,8 +1057,11 @@ function createProps(assets, bus, audio) {
       const bx = f.x + Math.cos(a) * rad;
       const bz = f.z + Math.sin(a) * rad;
       const by = World.groundHeight(bx, bz);
-      const isBarn = r() < 0.25;
-      const { parts, w, d, h } = buildingParts(r);
+      const isBarn = !!(i > 0 && r() < 0.25);
+      // v7: the FIRST building of every hamlet is the enterable cottage
+      const isEnterable = i === 0;
+      const { parts, w, d, h } = isEnterable
+        ? enterableCottageParts(r) : buildingParts(r);
       const b = new THREE.Group();
       for (let pi = 0; pi < parts.length; pi++) {
         let [geo, mk] = parts[pi];
@@ -783,8 +1072,15 @@ function createProps(assets, bus, audio) {
         b.add(new THREE.Mesh(geo, mats[mk]));
       }
       b.position.set(bx, by - 0.06, bz);
-      b.rotation.y = -a + Math.PI / 2 + (r() - 0.5) * 0.4;
+      const rotY = -a + Math.PI / 2 + (r() - 0.5) * 0.4;
+      b.rotation.y = rotY;
       g.add(b);
+      if (isEnterable) {
+        // v7: publish wall colliders (local-space boxes -> world circles).
+        // The game polls houseColliders() each sync pass and registers
+        // physics spheres along each wall segment.
+        registerEnterable(bx, bz, rotY, w, d, doorWLocal(w));
+      }
       if (isBarn && r() < 0.8) {
         const stack = new THREE.Mesh(new THREE.ConeGeometry(1.5, 2.2, 9), hayMat);
         stack.position.set(bx + Math.cos(a + 1.6) * 4, by + 1.1, bz + Math.sin(a + 1.6) * 4);
@@ -908,6 +1204,13 @@ function createProps(assets, bus, audio) {
     if (lastPropCell && pcx === lastPropCell[0] && pcz === lastPropCell[1]) return;
     lastPropCell = [pcx, pcz];
     for (const k of Object.keys(pools)) pools[k].count = 0;
+    if (treePoolsV7) {
+      for (const parts of Object.values(treePoolsV7)) {
+        for (const im of parts) im.count = 0;
+      }
+    }
+    if (treeBlobPool) treeBlobPool.count = 0;
+    ensureBlobPool();
     appleTrees.length = 0;
     reedPool.count = 0;
     const range = Math.ceil(((World.CHUNK_GRID || 5) * (World.CHUNK || 48)) / 2 / PROP_CELL) + 1;
@@ -1008,7 +1311,63 @@ function createProps(assets, bus, audio) {
   }
 
   // ====================================================== PER-FRAME UPDATE
+  let v7RetriedStream = false;
+  // v7: tree contact shadows — instanced dark discs under every placed
+  // tree, offset opposite the sun for a soft directional read (the full
+  // shadow-map pipeline was reverted: blob discs are cheap and read fine)
+  let treeBlobPool = null;
+  const BLOB_CAP = 600;
+  function ensureBlobPool() {
+    if (treeBlobPool || typeof THREE === 'undefined') return;
+    const geo = new THREE.CircleGeometry(1.6, 20);
+    geo.rotateX(-Math.PI / 2);
+    const mat = new THREE.MeshBasicMaterial({
+      color: 0x0d1608, transparent: true, opacity: 0.55,
+      depthWrite: false,
+    });
+    treeBlobPool = new THREE.InstancedMesh(geo, mat, BLOB_CAP);
+    treeBlobPool.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    treeBlobPool.frustumCulled = false;
+    treeBlobPool.renderOrder = 1;
+    treeBlobPool.count = 0;
+    group.add(treeBlobPool);
+  }
+  function placeTreeBlob(x, z, s) {
+    if (!treeBlobPool || treeBlobPool.count >= BLOB_CAP) return;
+    const gy = World.groundHeight(x, z) + 0.045;
+    // offset opposite the sun (SUN_DIR points TOWARD the sun)
+    const off = s * 1.15;
+    M.makeTranslation(
+      x - World.SUN_DIR.x * off, gy, z - World.SUN_DIR.z * off);
+    // scale via compose (translation-only matrix above): bake scale in
+    const S2 = new THREE.Matrix4().makeScale(s * 1.5, 1, s * 1.5);
+    M.multiply(S2);
+    treeBlobPool.setMatrixAt(treeBlobPool.count++, M);
+    treeBlobPool.instanceMatrix.needsUpdate = true;
+  }
+
   function update(x, z, t, phase) {
+    // v7: retry GLB tree init EVERY frame until ready (cheap check; the
+    // headless/low-fps boot path may only tick a few times before the
+    // GLBs parse, so timer-based retries are unreliable)
+    if (!v7Ready) {
+      tryInitV7();
+      if (v7Ready && !v7RetriedStream) {
+        v7RetriedStream = true;
+        lastPropCell = null;          // force streamTrees to refill with v7
+        streamTrees(x, z);
+      }
+    }
+    // v7: advance wind-sway time on all tree part materials
+    if (treePoolsV7) {
+      for (const parts of Object.values(treePoolsV7)) {
+        for (const im of parts) {
+          if (im.material && im.material.userData.shader) {
+            im.material.userData.shader.uniforms.uTime.value = t;
+          }
+        }
+      }
+    }
     tNow = t || 0;
 
     // phase transition: dawn spawns ripe apples (once per dawn)
@@ -1126,6 +1485,7 @@ function createProps(assets, bus, audio) {
     bindTextures,
     nearestHarvestable,
     harvestablesNear,
+    houseColliders: () => houseWalls,
     harvest,
     appleSpots,
     removeApple,
